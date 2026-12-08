@@ -60,6 +60,12 @@ const filters = { q: '', who: '', tag: '' };
 const lists = () => Object.entries(S.lists || {}).map(([id, l]) => ({ id, ...l })).sort((a, b) => a.pos - b.pos);
 const cardsOf = lid => Object.entries(S.cards || {}).filter(([, c]) => c.list === lid).map(([id, c]) => ({ id, ...c })).sort((a, b) => a.pos - b.pos);
 const keys = o => Object.keys(o || {});
+const safeColor = c => (/^#[0-9a-fA-F]{6}$/.test(c || '') ? c.toLowerCase() : '#64748b');
+function normHex(v) {
+  v = String(v || '').trim().replace(/^#?/, '#');
+  if (/^#[0-9a-fA-F]{3}$/.test(v)) v = '#' + [...v.slice(1)].map(x => x + x).join('');
+  return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null;
+}
 const member = id => (S.users || {})[id];
 const tag = id => (S.tags || {})[id];
 
@@ -195,7 +201,7 @@ function refreshFilters() {
 
 /* ───────── board rendering ───────── */
 function cardHtml(c) {
-  const chips = keys(c.tags).filter(tag).map(id => `<span class="chip" style="background:${tag(id).c}">${esc(tag(id).n)}</span>`).join('');
+  const chips = keys(c.tags).filter(tag).map(id => `<span class="chip" style="background:${safeColor(tag(id).c)}">${esc(tag(id).n)}</span>`).join('');
   const cl = Object.values(c.cl || {}); const done = cl.filter(i => i.d).length;
   const di = dueInfo(c.due, cl.length && done === cl.length);
   const nCm = keys(c.cm).length;
@@ -401,7 +407,7 @@ function renderCardModal(focusSel) {
       <div class="side">
         <div class="sec"><h4>List</h4><select id="cList">${lists().map(l => `<option value="${l.id}" ${l.id === c.list ? 'selected' : ''}>${esc(l.t)}</option>`).join('')}</select></div>
         <div class="sec"><h4>Assigned</h4><div class="toggles">${Object.entries(S.users || {}).map(([mid, m]) => `<button class="tog ${c.as && c.as[mid] ? 'on' : ''}" style="${c.as && c.as[mid] ? 'background:#5865f2' : ''}" data-m="as" data-k="${mid}">${avatar(mid)}${esc(m.n)}</button>`).join('') || '<span class="hint">No team members yet.</span>'}</div></div>
-        <div class="sec"><h4>Tags</h4><div class="toggles">${Object.entries(S.tags || {}).map(([tid, t]) => `<button class="tog ${c.tags && c.tags[tid] ? 'on' : ''}" style="${c.tags && c.tags[tid] ? `background:${t.c}` : `border-color:${t.c}`}" data-m="tag" data-k="${tid}">${esc(t.n)}</button>`).join('') || '<span class="hint">No tags yet — add them under “Tags”.</span>'}</div></div>
+        <div class="sec"><h4>Tags</h4><div class="toggles">${Object.entries(S.tags || {}).map(([tid, t]) => `<button class="tog ${c.tags && c.tags[tid] ? 'on' : ''}" style="${c.tags && c.tags[tid] ? `background:${safeColor(t.c)}` : `border-color:${safeColor(t.c)}`}" data-m="tag" data-k="${tid}">${esc(t.n)}</button>`).join('') || '<span class="hint">No tags yet — add them under “Tags”.</span>'}</div></div>
         <div class="sec"><h4>Due date</h4><input type="date" id="cDue" value="${esc(c.due || '')}"></div>
         <button class="btn danger" data-m="del-card">${icon('trash-2')} Delete card</button>
       </div>
@@ -463,10 +469,9 @@ function teamDialog() {
 function tagsDialog() {
   const ts = Object.entries(S.tags || {});
   showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Tags</h3><button class="iconbtn" data-m="close">${icon('x', 18)}</button></div>
-    ${ts.map(([id, t]) => `<div class="rowline"><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><button class="swatch" style="background:${t.c}" data-t="t-color" data-k="${id}" title="Change colour"></button><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">${icon('trash-2', 15)}</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
-    <div class="inline" style="margin-top:12px"><input id="newTag" placeholder="New tag…"><button class="btn primary sm" data-t="t-add">Add</button></div>`, 'narrow');
+    ${ts.map(([id, t]) => `<div class="rowline"><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><input type="color" class="colorpick" value="${safeColor(t.c)}" data-t="t-color" data-k="${id}" title="Pick a colour"><input class="hex" value="${safeColor(t.c)}" maxlength="7" spellcheck="false" data-t="t-hex" data-k="${id}" title="Hex colour"><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">${icon('trash-2', 15)}</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
+    <div class="inline" style="margin-top:12px"><input type="color" class="colorpick" id="newTagColor" value="${PALETTE[keys(S.tags).length % PALETTE.length]}" title="Pick a colour"><input id="newTag" placeholder="New tag…"><button class="btn primary sm" data-t="t-add">Add</button></div>`, 'narrow');
 }
-function nextColor(c) { return PALETTE[(PALETTE.indexOf(c) + 1) % PALETTE.length]; }
 $('#modal').addEventListener('click', e => {
   const b = e.target.closest('[data-t]'); if (!b) return;
   const t = b.dataset.t, k = b.dataset.k;
@@ -475,8 +480,7 @@ $('#modal').addEventListener('click', e => {
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.as && c.as[k]) W(`cards/${cid}/as/${k}`, null); });
     W('users/' + k, null); refreshFilters(); return teamDialog();
   }
-  if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: PALETTE[keys(S.tags).length % PALETTE.length] }); refreshFilters(); return tagsDialog(); }
-  if (t === 't-color') { W(`tags/${k}/c`, nextColor(S.tags[k].c)); return tagsDialog(); }
+  if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: safeColor($('#newTagColor').value) }); refreshFilters(); return tagsDialog(); }
   if (t === 't-del') {
     if (!confirm(`Delete tag "${S.tags[k].n}"? It will be removed from all cards.`)) return;
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.tags && c.tags[k]) W(`cards/${cid}/tags/${k}`, null); });
@@ -486,6 +490,15 @@ $('#modal').addEventListener('click', e => {
 $('#modal').addEventListener('change', e => {
   const t = e.target.dataset.t, k = e.target.dataset.k, v = e.target.value.trim();
   if (t === 't-name' && v) { W(`tags/${k}/n`, v); refreshFilters(); }
+  if (t === 't-color') { W(`tags/${k}/c`, safeColor(e.target.value)); }
+  if (t === 't-hex') {
+    const h = normHex(v);
+    if (h) { W(`tags/${k}/c`, h); } else toast('Enter a hex colour like #ff8800');
+    return tagsDialog();
+  }
+});
+$('#modal').addEventListener('input', e => {       // live-sync the hex box while dragging the colour picker
+  if (e.target.dataset.t === 't-color') { const hx = e.target.parentElement.querySelector('[data-t=t-hex]'); if (hx) hx.value = e.target.value; }
 });
 $('#modal').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;

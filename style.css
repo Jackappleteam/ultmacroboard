@@ -141,3 +141,9 @@ img.av{object-fit:cover;background:#475569}
 .searchwrap .search{padding-left:32px}
 .mbox{box-shadow:0 24px 80px #000}
 .gate-box{box-shadow:0 20px 60px #000}
+
+input.colorpick{width:34px;height:30px;padding:2px;border-radius:8px;cursor:pointer;flex:none;background:#0a0a0a}
+input.colorpick::-webkit-color-swatch-wrapper{padding:0}
+input.colorpick::-webkit-color-swatch{border:0;border-radius:5px}
+input.colorpick::-moz-color-swatch{border:0;border-radius:5px}
+.rowline input.hex{flex:none;width:86px;font-family:ui-monospace,Consolas,monospace;font-size:12px}
