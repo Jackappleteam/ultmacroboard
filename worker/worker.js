@@ -208,6 +208,14 @@ export class Board {
     if (!isMeta && seg.length < 2) throw new Error('bad path');
     const key = isMeta ? 'meta' : seg[0] + '/' + seg[1];
     const rest = seg.slice(isMeta ? 1 : 2);
+    if (seg[0] === 'cards') {                      // the creator is stamped by the server and can't be changed
+      if (rest[0] === 'by') return Response.json({ error: 'forbidden' }, { status: 403 });
+      if (!rest.length && !del && val && typeof val === 'object') {
+        const old = this.docs.get(key);
+        if (old) { if (old.by) val.by = old.by; else delete val.by; }   // existing card: keep the original creator
+        else { val.by = uid; val.ts = Date.now(); }
+      }
+    }
     const writes = {};
     if (!rest.length) {
       if (del) { this.docs.delete(key); await this.state.storage.delete(key); }

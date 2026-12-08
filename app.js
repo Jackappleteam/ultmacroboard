@@ -166,7 +166,7 @@ async function poll() {
 /* ───────── helpers ───────── */
 function avatar(id, big) {
   const m = member(id); if (!m) return '';
-  return `<img class="av ${big ? 'big' : ''}" src="${esc(m.av)}" alt="" title="${esc(m.n)}" loading="lazy" referrerpolicy="no-referrer">`;
+  return `<img class="av ${big === 'sm' ? 'sm' : big ? 'big' : ''}" src="${esc(m.av)}" alt="" title="${esc(m.n)}" loading="lazy" referrerpolicy="no-referrer">`;
 }
 function today() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 function dueInfo(due, doneAll) {
@@ -204,6 +204,11 @@ function refreshFilters() {
 }
 
 /* ───────── board rendering ───────── */
+function createdBy(c, short) {
+  const u = c.by && member(c.by); if (!u) return '';
+  const d = c.ts ? new Date(c.ts).toLocaleDateString(undefined, short ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' }) : '';
+  return `<div class="cby" title="Created by ${esc(u.n)}">${avatar(c.by, 'sm')}<span>${esc(u.n)}</span>${d ? `<span class="dot">·</span><span>${d}</span>` : ''}</div>`;
+}
 function cardHtml(c) {
   const chips = sortedTags().map(x => x.id).filter(id => c.tags && c.tags[id]).map(id => `<span class="chip" style="background:${safeColor(tag(id).c)}">${esc(tag(id).n)}</span>`).join('');
   const cl = Object.values(c.cl || {}); const done = cl.filter(i => i.d).length;
@@ -220,6 +225,7 @@ function cardHtml(c) {
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <div class="ct">${esc(c.t)}</div>
     ${(badges || avs) ? `<div class="cm">${badges}<span class="avs">${avs}</span></div>` : ''}
+    ${createdBy(c, true)}
   </article>`;
 }
 
@@ -253,7 +259,7 @@ function openComposer(sec) {
   const add = () => {
     const t = ta.value.trim(); if (!t) return;
     const last = cardsOf(lid).pop();
-    W('cards/' + uid(), { t, list: lid, pos: (last ? last.pos : 0) + 1000, ts: Date.now() });
+    W('cards/' + uid(), { t, list: lid, pos: (last ? last.pos : 0) + 1000, ts: Date.now(), by: ME });
     reopen = lid; render();
   };
   ta.addEventListener('keydown', e => {
@@ -449,6 +455,7 @@ function renderCardModal(focusSel) {
   const cms = Object.entries(c.cm || {}).map(([k, v]) => ({ k, ...v })).sort((a, b) => b.at - a.at);
   showModal(`
     <div class="mhead"><input id="cTitle" value="${esc(c.t)}" maxlength="300"><button class="iconbtn" data-m="close" title="Close">${icon('x', 18)}</button></div>
+    ${c.by && member(c.by) ? `<div class="cby big">Created by ${avatar(c.by, 'sm')}<b>${esc(member(c.by).n)}</b>${c.ts ? ' on ' + new Date(c.ts).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : ''}</div>` : ''}
     <div class="mgrid">
       <div>
         <div class="sec"><h4>Description</h4>${descEdit
