@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: worker/package-lock.json
+
+      - name: Syntax check scripts
+        run: |
+          for f in app.js markdown.js icons.js config.js worker/worker.js scripts/check-embed.js; do
+            node --check "$f"
+          done
+
+      - name: Validate Discord embed JSON
+        run: node scripts/check-embed.js
+
+      - name: Check required files exist
+        run: |
+          for f in index.html style.css app.js logo.svg logo.png og-image.png worker/wrangler.toml; do
+            test -f "$f" || { echo "missing $f"; exit 1; }
+          done
+
+      - name: Install worker dependencies
+        working-directory: worker
+        run: npm ci
+
+      - name: Wrangler dry-run build
+        working-directory: worker
+        run: npm run check
