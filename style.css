@@ -123,3 +123,10 @@ textarea{resize:vertical;width:100%}
 ::-webkit-scrollbar{width:10px;height:10px}
 ::-webkit-scrollbar-thumb{background:#3a4478;border-radius:99px}
 ::-webkit-scrollbar-track{background:transparent}
+
+.btn.discord{background:#5865f2;color:#fff;text-decoration:none;display:block;padding:10px 14px;font-weight:600}
+.btn.discord:hover{background:#6d78f5}
+#gateLogin,#gateJoin{display:flex;flex-direction:column;gap:12px}
+img.av{object-fit:cover;background:#475569}
+.me{display:inline-flex;align-items:center;gap:8px;color:var(--text);font-size:13px;padding:0 6px}
+.me .av{margin:0;border:0}

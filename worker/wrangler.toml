@@ -9,3 +9,6 @@ class_name = "Board"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["Board"]
+
+[vars]
+ADMIN_DISCORD_IDS = "1247230105529618535"

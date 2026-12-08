@@ -43,7 +43,7 @@ async function api(method, qs, body) {
   return r.json();
 }
 const Store = {
-  async load() { const r = await api('GET', '?v=' + ver); ver = r.v; return r.same ? null : (r.data || {}); },
+  async load() { const r = await api('GET', '?v=' + ver); ver = r.v; if (r.me) { ME = r.me.id; ADMIN = !!r.me.admin; } return r.same ? null : (r.data || {}); },
   async put(path, val) {
     await api(val === null ? 'DELETE' : 'PUT', '?path=' + encodeURIComponent(path), val === null ? undefined : val);
     ver = 0; // someone else may have written too – force a full refresh on the next poll
@@ -53,14 +53,14 @@ const Store = {
 
 /* ───────── state ───────── */
 let S = {};              // board state
-let ME = null;           // current member id
+let ME = null, ADMIN = false;   // my Discord id / admin flag (from the server)
 let pending = 0, seq = 0, lastRaw = '', drag = null, reopen = null, openCardId = null, pollTimer = null;
 const filters = { q: '', who: '', tag: '' };
 
 const lists = () => Object.entries(S.lists || {}).map(([id, l]) => ({ id, ...l })).sort((a, b) => a.pos - b.pos);
 const cardsOf = lid => Object.entries(S.cards || {}).filter(([, c]) => c.list === lid).map(([id, c]) => ({ id, ...c })).sort((a, b) => a.pos - b.pos);
 const keys = o => Object.keys(o || {});
-const member = id => (S.members || {})[id];
+const member = id => (S.users || {})[id];
 const tag = id => (S.tags || {})[id];
 
 function W(path, val) {
@@ -76,43 +76,52 @@ let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2800); }
 
 /* ───────── gate / session ───────── */
-async function boot() {
-  const saved = getCookie('umb_session');
-  if (saved) { await enter(saved); return; }
-  $('#gate').hidden = false;
-  $('#gateCode').focus();
+function parseJwtExp(tok) {
+  try { return JSON.parse(atob(tok.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))).exp; } catch { return Date.now() + CFG.SESSION_DAYS * DAY; }
 }
-$('#gateForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const code = $('#gateCode').value.trim();
-  const err = $('#gateErr');
-  err.hidden = true;
-  if (!code) return;
-  const fail = m => { err.textContent = m; err.hidden = false; };
-  let r;
-  try {
-    r = await fetch(API + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code }) });
-  } catch { return fail("Can't reach the server. Is the Worker deployed?"); }
-  if (r.status === 401) { fail('Wrong access code.'); return $('#gateCode').select(); }
-  if (!r.ok) return fail('Server error (' + r.status + ').');
-  const { token, exp } = await r.json();
-  setCookie('umb_session', token, (exp - Date.now()) / DAY);
-  await enter(token);
-});
+function gateError(m) { const e = $('#gateErr'); e.textContent = m; e.hidden = !m; }
+function startSession(token) {
+  setCookie('umb_session', token, Math.max(0.01, (parseJwtExp(token) - Date.now()) / DAY));
+  return enter(token);
+}
+async function boot() {
+  $('#discordBtn').href = API + '/auth/discord/login?return=' + encodeURIComponent(location.origin + location.pathname);
+  // returning from Discord: the Worker puts the result in the URL fragment
+  const frag = new URLSearchParams(location.hash.slice(1));
+  if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+  if (frag.get('session')) return startSession(frag.get('session'));
+  const saved = getCookie('umb_session');
+  if (!frag.get('pending') && saved) return enter(saved);
+  $('#gate').hidden = false;
+  if (frag.get('error')) gateError(frag.get('error'));
+  if (frag.get('pending')) {
+    const pending = frag.get('pending');
+    let who = 'Welcome'; try { who = 'Welcome, ' + JSON.parse(atob(pending.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))).n; } catch {}
+    $('#joinWho').textContent = who + '!';
+    $('#gateLogin').hidden = true; $('#gateJoin').hidden = false; $('#gateCode').focus();
+    $('#gateJoin').onsubmit = async e => {
+      e.preventDefault(); gateError('');
+      let r;
+      try { r = await fetch(API + '/api/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pending, code: $('#gateCode').value }) }); }
+      catch { return gateError("Can't reach the server."); }
+      if (r.status === 401) { gateError('Wrong access code.'); return $('#gateCode').select(); }
+      if (r.status === 410) { gateError('That login expired. Please sign in with Discord again.'); $('#gateJoin').hidden = true; $('#gateLogin').hidden = false; return; }
+      if (!r.ok) return gateError('Server error (' + r.status + ').');
+      startSession((await r.json()).token);
+    };
+  }
+}
 
 let loaded = false;
 async function enter(token) {
   TOKEN = token;
-  try { S = (await Store.load()) || {}; lastRaw = JSON.stringify(S); loaded = true; setSyncErr(false); }
+  try { S = (await Store.load()) || {}; loaded = true; setSyncErr(false); }
   catch (e) { console.error(e); S = {}; setSyncErr(true); }
   $('#gate').hidden = true;
   $('#app').hidden = false;
   if (loaded && (!S.meta || !S.meta.seeded)) seed();
-  ME = getCookie('umb_me');
-  if (ME && !member(ME)) ME = null;
   if (!loaded) setSyncErr(true); else setSync();
   refreshFilters(); render();
-  if (!ME && loaded && !getCookie('umb_me_skip')) pickIdentity();
   clearInterval(pollTimer);
   pollTimer = setInterval(poll, CFG.POLL_MS);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
@@ -136,19 +145,18 @@ async function poll() {
   // don't wipe something the user is typing
   const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && document.activeElement.id !== 'fSearch';
   if (typing) { ver = 0; return; }
-  const wasLoaded = loaded; loaded = true;
+  loaded = true;
   S = d || {};
   if (!S.meta || !S.meta.seeded) seed();
+  if (ME && !S.users?.[ME]) { delCookie('umb_session'); location.reload(); return; }
   refreshFilters(); render();
-  if (!wasLoaded && !ME && !getCookie('umb_me_skip')) pickIdentity();
   if (openCardId) { if (S.cards && S.cards[openCardId]) renderCardModal(); else closeModal(); }
 }
 
 /* ───────── helpers ───────── */
-function initials(n) { return (n || '?').trim().split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase(); }
 function avatar(id, big) {
   const m = member(id); if (!m) return '';
-  return `<span class="av ${big ? 'big' : ''}" style="background:${m.c}" title="${esc(m.n)}">${esc(initials(m.n))}</span>`;
+  return `<img class="av ${big ? 'big' : ''}" src="${esc(m.av)}" alt="" title="${esc(m.n)}" loading="lazy" referrerpolicy="no-referrer">`;
 }
 function today() { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
 function dueInfo(due, doneAll) {
@@ -178,11 +186,11 @@ function matches(c) {
 function refreshFilters() {
   const who = $('#fWho'), tg = $('#fTag');
   who.innerHTML = '<option value="">Everyone</option><option value="me">Assigned to me</option><option value="none">Unassigned</option>' +
-    Object.entries(S.members || {}).map(([id, m]) => `<option value="${id}">${esc(m.n)}</option>`).join('');
+    Object.entries(S.users || {}).map(([id, m]) => `<option value="${id}">${esc(m.n)}</option>`).join('');
   tg.innerHTML = '<option value="">All tags</option>' + Object.entries(S.tags || {}).map(([id, t]) => `<option value="${id}">${esc(t.n)}</option>`).join('');
   who.value = [...who.options].some(o => o.value === filters.who) ? filters.who : (filters.who = '');
   tg.value = [...tg.options].some(o => o.value === filters.tag) ? filters.tag : (filters.tag = '');
-  $('#meBtn').textContent = ME ? '👤 ' + member(ME).n : '👤 Who am I?';
+  $('#meBtn').innerHTML = ME && member(ME) ? avatar(ME) + esc(member(ME).n) : '';
 }
 
 /* ───────── board rendering ───────── */
@@ -392,7 +400,7 @@ function renderCardModal(focusSel) {
       </div>
       <div class="side">
         <div class="sec"><h4>List</h4><select id="cList">${lists().map(l => `<option value="${l.id}" ${l.id === c.list ? 'selected' : ''}>${esc(l.t)}</option>`).join('')}</select></div>
-        <div class="sec"><h4>Assigned</h4><div class="toggles">${Object.entries(S.members || {}).map(([mid, m]) => `<button class="tog ${c.as && c.as[mid] ? 'on' : ''}" style="${c.as && c.as[mid] ? `background:${m.c}` : ''}" data-m="as" data-k="${mid}">${avatar(mid)}${esc(m.n)}</button>`).join('') || '<span class="hint">No team members yet — add them under “Team”.</span>'}</div></div>
+        <div class="sec"><h4>Assigned</h4><div class="toggles">${Object.entries(S.users || {}).map(([mid, m]) => `<button class="tog ${c.as && c.as[mid] ? 'on' : ''}" style="${c.as && c.as[mid] ? 'background:#5865f2' : ''}" data-m="as" data-k="${mid}">${avatar(mid)}${esc(m.n)}</button>`).join('') || '<span class="hint">No team members yet.</span>'}</div></div>
         <div class="sec"><h4>Tags</h4><div class="toggles">${Object.entries(S.tags || {}).map(([tid, t]) => `<button class="tog ${c.tags && c.tags[tid] ? 'on' : ''}" style="${c.tags && c.tags[tid] ? `background:${t.c}` : `border-color:${t.c}`}" data-m="tag" data-k="${tid}">${esc(t.n)}</button>`).join('') || '<span class="hint">No tags yet — add them under “Tags”.</span>'}</div></div>
         <div class="sec"><h4>Due date</h4><input type="date" id="cDue" value="${esc(c.due || '')}"></div>
         <button class="btn danger" data-m="del-card">Delete card</button>
@@ -441,37 +449,16 @@ function addChecklist() {
 }
 function addComment() {
   const inp = $('#cmNew'), t = inp.value.trim(); if (!t) return;
-  W(`cards/${openCardId}/cm/${uid()}`, { t, by: ME || null, at: Date.now() });
+  W(`cards/${openCardId}/cm/${uid()}`, { t, by: ME, at: Date.now() });
   renderCardModal();
 }
 
 /* ───────── team / tags / identity dialogs ───────── */
-function pickIdentity() {
-  const ms = Object.entries(S.members || {});
-  showModal(`<h3 style="margin-top:0">Who are you?</h3>
-    <p class="hint">Pick your name so comments and assignments know who you are. This is remembered for 14 days.</p>
-    <div class="toggles" style="margin-bottom:12px">${ms.map(([id, m]) => `<button class="tog" data-who="${id}">${avatar(id)}${esc(m.n)}</button>`).join('') || '<span class="hint">No one yet — add yourself below.</span>'}</div>
-    <div class="inline"><input id="newMe" placeholder="Or add your name…"><button class="btn primary sm" data-who="new">Add me</button></div>
-    <div style="margin-top:12px;text-align:right"><button class="btn ghost sm" data-who="skip">Skip</button></div>`, 'narrow');
-}
-function setMe(id) { ME = id; if (id) setCookie('umb_me', id, CFG.SESSION_DAYS); else setCookie('umb_me_skip', '1', CFG.SESSION_DAYS); }
-$('#modal').addEventListener('click', e => {
-  const b = e.target.closest('[data-who]'); if (!b) return;
-  const v = b.dataset.who;
-  if (v === 'skip') { setMe(null); }
-  else if (v === 'new') {
-    const n = $('#newMe').value.trim(); if (!n) return;
-    const id = 'm_' + uid(); W('members/' + id, { n, c: PALETTE[keys(S.members).length % PALETTE.length] }); setMe(id);
-  } else setMe(v);
-  refreshFilters(); closeModal();
-});
-$('#modal').addEventListener('keydown', e => { if (e.target.id === 'newMe' && e.key === 'Enter') $('[data-who=new]').click(); });
-
 function teamDialog() {
-  const ms = Object.entries(S.members || {});
+  const us = Object.entries(S.users || {}).sort((a, b) => (a[1].joined || 0) - (b[1].joined || 0));
   showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Team</h3><button class="iconbtn" data-m="close">✕</button></div>
-    ${ms.map(([id, m]) => `<div class="rowline">${avatar(id, true)}<input value="${esc(m.n)}" data-t="m-name" data-k="${id}"><button class="swatch" style="background:${m.c}" data-t="m-color" data-k="${id}" title="Change colour"></button><button class="iconbtn" data-t="m-del" data-k="${id}" title="Remove">✕</button></div>`).join('') || '<p class="hint">No members yet.</p>'}
-    <div class="inline" style="margin-top:12px"><input id="newMember" placeholder="Add a team member…"><button class="btn primary sm" data-t="m-add">Add</button></div>`, 'narrow');
+    ${us.map(([id, m]) => `<div class="rowline">${avatar(id, true)}<span style="flex:1">${esc(m.n)}${id === ME ? ' <span class="hint">(you)</span>' : ''}</span>${ADMIN && id !== ME ? `<button class="btn danger sm" data-t="u-del" data-k="${id}">Remove</button>` : ''}</div>`).join('') || '<p class="hint">No accounts yet.</p>'}
+    <p class="hint" style="margin-top:12px">Everyone who signs in with Discord and the team code shows up here and can be assigned to cards.${ADMIN ? ' As an admin you can remove accounts.' : ''}</p>`, 'narrow');
 }
 function tagsDialog() {
   const ts = Object.entries(S.tags || {});
@@ -483,12 +470,10 @@ function nextColor(c) { return PALETTE[(PALETTE.indexOf(c) + 1) % PALETTE.length
 $('#modal').addEventListener('click', e => {
   const b = e.target.closest('[data-t]'); if (!b) return;
   const t = b.dataset.t, k = b.dataset.k;
-  if (t === 'm-add') { const n = $('#newMember').value.trim(); if (!n) return; W('members/m_' + uid(), { n, c: PALETTE[keys(S.members).length % PALETTE.length] }); refreshFilters(); return teamDialog(); }
-  if (t === 'm-color') { W(`members/${k}/c`, nextColor(S.members[k].c)); return teamDialog(); }
-  if (t === 'm-del') {
-    if (!confirm(`Remove ${S.members[k].n} from the team?`)) return;
+  if (t === 'u-del') {
+    if (!confirm(`Remove ${S.users[k].n}? They will be signed out and need the team code to join again.`)) return;
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.as && c.as[k]) W(`cards/${cid}/as/${k}`, null); });
-    W('members/' + k, null); if (ME === k) { ME = null; delCookie('umb_me'); } refreshFilters(); return teamDialog();
+    W('users/' + k, null); refreshFilters(); return teamDialog();
   }
   if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: PALETTE[keys(S.tags).length % PALETTE.length] }); refreshFilters(); return tagsDialog(); }
   if (t === 't-color') { W(`tags/${k}/c`, nextColor(S.tags[k].c)); return tagsDialog(); }
@@ -500,12 +485,10 @@ $('#modal').addEventListener('click', e => {
 });
 $('#modal').addEventListener('change', e => {
   const t = e.target.dataset.t, k = e.target.dataset.k, v = e.target.value.trim();
-  if (t === 'm-name' && v) { W(`members/${k}/n`, v); refreshFilters(); }
   if (t === 't-name' && v) { W(`tags/${k}/n`, v); refreshFilters(); }
 });
 $('#modal').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
-  if (e.target.id === 'newMember') $('[data-t=m-add]').click();
   if (e.target.id === 'newTag') $('[data-t=t-add]').click();
 });
 
@@ -518,8 +501,7 @@ $('.top').addEventListener('click', e => {
   const act = a.dataset.act;
   if (act === 'team') teamDialog();
   if (act === 'tags') tagsDialog();
-  if (act === 'me') pickIdentity();
-  if (act === 'lock') { if (confirm('Lock the board on this browser? You will need the access code again.')) { delCookie('umb_session'); delCookie('umb_me'); location.reload(); } }
+  if (act === 'lock') { delCookie('umb_session'); location.reload(); }
   if (act === 'export') {
     const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
     const el = document.createElement('a'); el.href = URL.createObjectURL(blob);

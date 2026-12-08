@@ -9,17 +9,24 @@
 </head>
 <body>
 
-<!-- Access gate -->
+<!-- Login gate -->
 <div id="gate" hidden>
-  <form id="gateForm" class="gate-box" autocomplete="off">
+  <div class="gate-box">
     <div class="logo">▦</div>
     <h1>Ult Macro Board</h1>
-    <p>Enter the team access code to continue.</p>
-    <input id="gateCode" type="password" placeholder="Access code" autofocus required>
-    <button type="submit" class="btn primary">Unlock</button>
+    <div id="gateLogin">
+      <p>Sign in with Discord to continue.</p>
+      <a id="discordBtn" class="btn discord" href="#">Continue with Discord</a>
+      <small>You'll stay signed in on this browser for 14 days.</small>
+    </div>
+    <form id="gateJoin" autocomplete="off" hidden>
+      <p id="joinWho">Welcome!</p>
+      <p class="hint">New here? Enter the team access code once to join.</p>
+      <input id="gateCode" type="password" placeholder="Team access code" required>
+      <button type="submit" class="btn primary">Join the board</button>
+    </form>
     <div id="gateErr" class="err" hidden></div>
-    <small>You'll stay signed in on this browser for 14 days.</small>
-  </form>
+  </div>
 </div>
 
 <!-- App -->
@@ -35,8 +42,8 @@
     <button class="btn ghost" data-act="tags">Tags</button>
     <button class="btn ghost" data-act="export" title="Download a backup">Export</button>
     <button class="btn ghost" data-act="import" title="Restore from a backup">Import</button>
-    <button id="meBtn" class="btn ghost" data-act="me"></button>
-    <button class="btn ghost" data-act="lock" title="Forget the code on this browser">Lock</button>
+    <span id="meBtn" class="me"></span>
+    <button class="btn ghost" data-act="lock" title="Log out on this browser">Log out</button>
   </header>
   <div id="banner" class="banner" hidden></div>
   <main id="board" class="board"></main>

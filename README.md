@@ -1,31 +1,30 @@
 # Ult Macro Board
 
-A Trello-style board for the Ult Macro devs. Static site on GitHub Pages + a Cloudflare Worker backend.
+Trello-style board for the Ult Macro devs. Static site on GitHub Pages + Cloudflare Worker backend, Discord login.
 
-- Access code checked by the Worker (stored as a Worker secret), login remembered for 14 days
-- Lists and cards, drag and drop, assignees, colored tags, due dates, checklists, comments
-- Search and filter by assignee or tag, JSON export / import
+- Log in with Discord (name + avatar are used everywhere); login lasts 14 days
+- New accounts enter the team access code once to join; after that Discord login is enough
+- Admins (`ADMIN_DISCORD_IDS` in `worker/wrangler.toml`) skip the code and can remove accounts under Team
+- Lists, cards, drag and drop, assignees, tags, due dates, checklists, comments, filters, export/import
 
-## Deploy the Worker (once)
+## One-time Discord setup
+
+1. https://discord.com/developers/applications → New Application → OAuth2.
+2. Add this redirect URL exactly: `https://ultmacroboard.jackappleteam.workers.dev/auth/discord/callback`
+3. Copy the Client ID and Client Secret.
+
+## Deploy the Worker
 
 ```powershell
 cd worker
-npx wrangler login
-npx wrangler deploy
+npx wrangler secret put DISCORD_CLIENT_ID
+npx wrangler secret put DISCORD_CLIENT_SECRET
 npx wrangler secret put ACCESS_CODE
+npx wrangler deploy
 ```
 
-`wrangler deploy` prints the Worker URL (expected: `https://ultmacroboard.jackappleteam.workers.dev`).
-If yours differs, set it in `config.js` → `WORKER_URL`.
-`secret put` asks for the team access code. To change the code later, run it again (everyone is signed out).
+`ACCESS_CODE` is the team join code. Changing it only affects people who haven't joined yet.
 
-## Publish the site
+## Site
 
-Repo → Settings → Pages → Deploy from a branch → `main` / `(root)`.
-Site: `https://jackappleteam.github.io/ultmacroboard/`
-
-## Notes
-
-- Board data lives in a Cloudflare Durable Object (consistent, no lost edits). Changes appear within ~5 seconds.
-- CORS only allows `https://jackappleteam.github.io` and `localhost:8000`; edit `ORIGINS` in `worker/worker.js` if you use another domain.
-- Drag and drop is desktop-only; on touch devices open a card and use the List dropdown.
+Repo → Settings → Pages → `main` / `(root)` → https://jackappleteam.github.io/ultmacroboard/
