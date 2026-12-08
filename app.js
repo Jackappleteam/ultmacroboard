@@ -68,6 +68,10 @@ function normHex(v) {
 }
 const member = id => (S.users || {})[id];
 const tag = id => (S.tags || {})[id];
+// tags in their saved order (tags without a position keep their original order)
+function sortedTags() {
+  return Object.entries(S.tags || {}).map(([id, t], i) => ({ id, t, p: typeof t.pos === 'number' ? t.pos : (i + 1) * 1000 })).sort((a, b) => a.p - b.p);
+}
 
 function W(path, val) {
   setDeep(S, path, val);
@@ -193,7 +197,7 @@ function refreshFilters() {
   const who = $('#fWho'), tg = $('#fTag');
   who.innerHTML = '<option value="">Everyone</option><option value="me">Assigned to me</option><option value="none">Unassigned</option>' +
     Object.entries(S.users || {}).map(([id, m]) => `<option value="${id}">${esc(m.n)}</option>`).join('');
-  tg.innerHTML = '<option value="">All tags</option>' + Object.entries(S.tags || {}).map(([id, t]) => `<option value="${id}">${esc(t.n)}</option>`).join('');
+  tg.innerHTML = '<option value="">All tags</option>' + sortedTags().map(({ id, t }) => `<option value="${id}">${esc(t.n)}</option>`).join('');
   who.value = [...who.options].some(o => o.value === filters.who) ? filters.who : (filters.who = '');
   tg.value = [...tg.options].some(o => o.value === filters.tag) ? filters.tag : (filters.tag = '');
   $('#meBtn').innerHTML = ME && member(ME) ? avatar(ME) + esc(member(ME).n) : '';
@@ -201,7 +205,7 @@ function refreshFilters() {
 
 /* ───────── board rendering ───────── */
 function cardHtml(c) {
-  const chips = keys(c.tags).filter(tag).map(id => `<span class="chip" style="background:${safeColor(tag(id).c)}">${esc(tag(id).n)}</span>`).join('');
+  const chips = sortedTags().map(x => x.id).filter(id => c.tags && c.tags[id]).map(id => `<span class="chip" style="background:${safeColor(tag(id).c)}">${esc(tag(id).n)}</span>`).join('');
   const cl = Object.values(c.cl || {}); const done = cl.filter(i => i.d).length;
   const di = dueInfo(c.due, cl.length && done === cl.length);
   const nCm = keys(c.cm).length;
@@ -467,7 +471,7 @@ function renderCardModal(focusSel) {
       <div class="side">
         <div class="sec"><h4>List</h4><select id="cList">${lists().map(l => `<option value="${l.id}" ${l.id === c.list ? 'selected' : ''}>${esc(l.t)}</option>`).join('')}</select></div>
         <div class="sec"><h4>Assigned</h4><div class="toggles">${Object.entries(S.users || {}).map(([mid, m]) => `<button class="tog ${c.as && c.as[mid] ? 'on' : ''}" style="${c.as && c.as[mid] ? 'background:#5865f2' : ''}" data-m="as" data-k="${mid}">${avatar(mid)}${esc(m.n)}</button>`).join('') || '<span class="hint">No team members yet.</span>'}</div></div>
-        <div class="sec"><h4>Tags</h4><div class="toggles">${Object.entries(S.tags || {}).map(([tid, t]) => `<button class="tog ${c.tags && c.tags[tid] ? 'on' : ''}" style="${c.tags && c.tags[tid] ? `background:${safeColor(t.c)}` : `border-color:${safeColor(t.c)}`}" data-m="tag" data-k="${tid}">${esc(t.n)}</button>`).join('') || '<span class="hint">No tags yet — add them under “Tags”.</span>'}</div></div>
+        <div class="sec"><h4>Tags</h4><div class="toggles">${sortedTags().map(({ id: tid, t }) => `<button class="tog ${c.tags && c.tags[tid] ? 'on' : ''}" style="${c.tags && c.tags[tid] ? `background:${safeColor(t.c)}` : `border-color:${safeColor(t.c)}`}" data-m="tag" data-k="${tid}">${esc(t.n)}</button>`).join('') || '<span class="hint">No tags yet — add them under “Tags”.</span>'}</div></div>
         <div class="sec"><h4>Due date</h4><input type="date" id="cDue" value="${esc(c.due || '')}"></div>
         <button class="btn danger" data-m="del-card">${icon('trash-2')} Delete card</button>
       </div>
@@ -529,9 +533,9 @@ function teamDialog() {
     <p class="hint" style="margin-top:12px">Everyone who signs in with Discord and the team code shows up here and can be assigned to cards.${ADMIN ? ' As an admin you can remove accounts.' : ''}</p>`, 'narrow');
 }
 function tagsDialog() {
-  const ts = Object.entries(S.tags || {});
+  const ts = sortedTags().map(x => [x.id, x.t]);
   showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Tags</h3><button class="iconbtn" data-m="close">${icon('x', 18)}</button></div>
-    ${ts.map(([id, t]) => `<div class="rowline"><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><button type="button" class="swatch" style="background:${safeColor(t.c)}" data-t="t-color" data-k="${id}" title="Pick a colour"></button><input class="hex" value="${safeColor(t.c)}" maxlength="7" spellcheck="false" data-t="t-hex" data-k="${id}" title="Hex colour"><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">${icon('trash-2', 15)}</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
+    ${ts.map(([id, t]) => `<div class="rowline" data-row="${id}"><span class="grip" draggable="true" data-grip="${id}" title="Drag to reorder">${icon('grip-vertical', 16)}</span><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><button type="button" class="swatch" style="background:${safeColor(t.c)}" data-t="t-color" data-k="${id}" title="Pick a colour"></button><input class="hex" value="${safeColor(t.c)}" maxlength="7" spellcheck="false" data-t="t-hex" data-k="${id}" title="Hex colour"><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">${icon('trash-2', 15)}</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
     <div class="inline" style="margin-top:12px"><button type="button" class="swatch" id="newTagColor" data-t="t-newcolor" data-color="${PALETTE[keys(S.tags).length % PALETTE.length]}" style="background:${PALETTE[keys(S.tags).length % PALETTE.length]}" title="Pick a colour"></button><input id="newTag" placeholder="New tag…"><button class="btn primary sm" data-t="t-add">Add</button></div>`, 'narrow');
 }
 $('#modal').addEventListener('click', e => {
@@ -547,7 +551,7 @@ $('#modal').addEventListener('click', e => {
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.as && c.as[k]) W(`cards/${cid}/as/${k}`, null); });
     W('users/' + k, null); refreshFilters(); return teamDialog();
   }
-  if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: safeColor($('#newTagColor').dataset.color) }); refreshFilters(); return tagsDialog(); }
+  if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: safeColor($('#newTagColor').dataset.color), pos: Math.max(0, ...sortedTags().map(x => x.p)) + 1000 }); refreshFilters(); return tagsDialog(); }
   if (t === 't-del') {
     if (!confirm(`Delete tag "${S.tags[k].n}"? It will be removed from all cards.`)) return;
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.tags && c.tags[k]) W(`cards/${cid}/tags/${k}`, null); });
@@ -567,6 +571,38 @@ $('#modal').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (e.target.id === 'newTag') $('[data-t=t-add]').click();
 });
+
+
+/* reorder tags: drag the grip handle */
+let tagDrag = null;
+function tagDropInfo(e) {
+  const row = e.target.closest('[data-row]'); if (!row) return null;
+  const b = row.getBoundingClientRect();
+  return { row, after: e.clientY > b.top + b.height / 2 };
+}
+function clearTagDrop() { $$('#modal .drop-above,#modal .drop-below').forEach(r => r.classList.remove('drop-above', 'drop-below')); }
+$('#modal').addEventListener('dragstart', e => {
+  const g = e.target.closest && e.target.closest('[data-grip]'); if (!g) return;
+  tagDrag = g.dataset.grip;
+  const row = g.closest('.rowline'); row.classList.add('dragging');
+  e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', tagDrag); e.dataTransfer.setDragImage(row, 20, 16);
+});
+$('#modal').addEventListener('dragover', e => {
+  if (!tagDrag) return; e.preventDefault();
+  const d = tagDropInfo(e); clearTagDrop();
+  if (d && d.row.dataset.row !== tagDrag) d.row.classList.add(d.after ? 'drop-below' : 'drop-above');
+});
+$('#modal').addEventListener('drop', e => {
+  if (!tagDrag) return; e.preventDefault();
+  const d = tagDropInfo(e); const dragged = tagDrag; tagDrag = null; clearTagDrop();
+  if (!d || d.row.dataset.row === dragged) return tagsDialog();
+  const ids = sortedTags().map(x => x.id).filter(id => id !== dragged);
+  let at = ids.indexOf(d.row.dataset.row) + (d.after ? 1 : 0);
+  ids.splice(at, 0, dragged);
+  ids.forEach((id, i) => { if (S.tags[id].pos !== (i + 1) * 1000) W(`tags/${id}/pos`, (i + 1) * 1000); });
+  refreshFilters(); tagsDialog();
+});
+$('#modal').addEventListener('dragend', () => { tagDrag = null; clearTagDrop(); $$('#modal .dragging').forEach(r => r.classList.remove('dragging')); });
 
 /* ───────── top bar ───────── */
 $('#fSearch').addEventListener('input', e => { filters.q = e.target.value; render(); });

@@ -188,3 +188,11 @@ img.av{object-fit:cover;background:#475569}
 .cmt .txt.md{white-space:normal}
 .pk-hex{min-width:0;width:100%}
 .md li.task ul,.md li.task ol{padding-left:42px}
+
+.grip{display:inline-flex;align-items:center;justify-content:center;width:20px;color:var(--muted);cursor:grab;flex:none;border-radius:6px;padding:6px 0}
+.grip:hover{color:var(--text);background:#ffffff10}
+.grip:active{cursor:grabbing}
+.rowline.dragging{opacity:.4}
+.rowline.drop-above{box-shadow:0 -2px 0 var(--accent)}
+.rowline.drop-below{box-shadow:0 2px 0 var(--accent)}
+.rowline input:not(.hex){min-width:0}
