@@ -54,7 +54,7 @@ const Store = {
 /* ───────── state ───────── */
 let S = {};              // board state
 let ME = null, ADMIN = false;   // my Discord id / admin flag (from the server)
-let pending = 0, seq = 0, lastRaw = '', drag = null, reopen = null, openCardId = null, pollTimer = null;
+let descEdit = false, pending = 0, seq = 0, lastRaw = '', drag = null, reopen = null, openCardId = null, pollTimer = null;
 const filters = { q: '', who: '', tag: '' };
 
 const lists = () => Object.entries(S.lists || {}).map(([id, l]) => ({ id, ...l })).sort((a, b) => a.pos - b.pos);
@@ -371,17 +371,72 @@ board.addEventListener('drop', e => {
   drag = null; clearDrop(); render();
 });
 
+/* ───────── themed colour picker ───────── */
+let pickerEl = null, pickerOff = null;
+function closePicker() { if (pickerEl) { pickerEl.remove(); pickerEl = null; } if (pickerOff) { pickerOff(); pickerOff = null; } }
+function hexToHsv(hex) {
+  const n = parseInt(safeColor(hex).slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx];
+}
+function hsvToHex(h, s, v) {
+  const f = n => { const k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+  return '#' + [f(5), f(3), f(1)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('');
+}
+function openPicker(anchor, startHex, onLive, onCommit) {
+  closePicker();
+  let [h, s, v] = hexToHsv(startHex);
+  const el = pickerEl = document.createElement('div'); el.className = 'picker';
+  el.innerHTML = `<div class="pk-sv"><i class="pk-dot"></i></div><div class="pk-hue"><i class="pk-hdot"></i></div>
+    <div class="pk-row"><span class="pk-prev"></span><input class="pk-hex" maxlength="7" spellcheck="false"></div>
+    <div class="pk-presets">${PALETTE.map(c => `<button type="button" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</div>`;
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect();
+  el.style.left = Math.max(8, Math.min(r.left, innerWidth - el.offsetWidth - 8)) + 'px';
+  el.style.top = (r.bottom + 6 + el.offsetHeight > innerHeight ? Math.max(8, r.top - el.offsetHeight - 6) : r.bottom + 6) + 'px';
+  const sv = $('.pk-sv', el), hue = $('.pk-hue', el), hex = $('.pk-hex', el);
+  const paint = (commit, skipHex) => {
+    const c = hsvToHex(h, s, v);
+    sv.style.backgroundColor = hsvToHex(h, 1, 1);
+    $('.pk-dot', el).style.cssText = `left:${s * 100}%;top:${(1 - v) * 100}%;background:${c}`;
+    $('.pk-hdot', el).style.left = (h / 360 * 100) + '%';
+    $('.pk-prev', el).style.background = c;
+    if (!skipHex) hex.value = c;
+    onLive(c); if (commit) onCommit(c);
+  };
+  const drag = (box, fn) => box.addEventListener('pointerdown', e => {
+    e.preventDefault(); box.setPointerCapture(e.pointerId);
+    const move = ev => { const b = box.getBoundingClientRect(); fn(Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)), Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height))); paint(false); };
+    move(e);
+    const up = () => { box.removeEventListener('pointermove', move); box.removeEventListener('pointerup', up); paint(true); };
+    box.addEventListener('pointermove', move); box.addEventListener('pointerup', up);
+  });
+  drag(sv, (x, y) => { s = x; v = 1 - y; });
+  drag(hue, x => { h = x * 359.99; });
+  hex.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') hex.blur(); if (e.key === 'Escape') closePicker(); });
+  hex.addEventListener('change', () => { const n = normHex(hex.value); if (n) { [h, s, v] = hexToHsv(n); paint(true); } else hex.value = hsvToHex(h, s, v); });
+  el.addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (b) { [h, s, v] = hexToHsv(b.dataset.c); paint(true); } });
+  const outside = e => { if (!el.contains(e.target) && !anchor.contains(e.target)) { e.stopPropagation(); e.preventDefault(); closePicker(); } };   // swallow the click so it doesn't also close the dialog
+  const esc2 = e => { if (e.key === 'Escape') { e.stopPropagation(); closePicker(); } };
+  document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc2, true);
+  pickerOff = () => { document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc2, true); };
+  paint(false);
+}
+
 /* ───────── modal helpers ───────── */
 function showModal(inner, cls = '') {
+  closePicker();
   const m = $('#modal'); m.hidden = false;
   m.innerHTML = `<div class="mbg"><div class="mbox ${cls}">${inner}</div></div>`;
 }
-function closeModal() { const m = $('#modal'); m.hidden = true; m.innerHTML = ''; openCardId = null; render(); }
+function closeModal() { closePicker(); const m = $('#modal'); m.hidden = true; m.innerHTML = ''; openCardId = null; render(); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.classList.contains('mbg')) closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
 
 /* ───────── card modal ───────── */
-function openCard(id) { openCardId = id; renderCardModal(); }
+function openCard(id) { openCardId = id; descEdit = false; renderCardModal(); }
 function renderCardModal(focusSel) {
   const id = openCardId, c = S.cards && S.cards[id]; if (!c) return closeModal();
   const keepScroll = $('.mbg') ? $('.mbg').scrollTop : 0;
@@ -392,16 +447,21 @@ function renderCardModal(focusSel) {
     <div class="mhead"><input id="cTitle" value="${esc(c.t)}" maxlength="300"><button class="iconbtn" data-m="close" title="Close">${icon('x', 18)}</button></div>
     <div class="mgrid">
       <div>
-        <div class="sec"><h4>Description</h4><textarea id="cDesc" rows="5" placeholder="Add more details…">${esc(c.desc || '')}</textarea></div>
+        <div class="sec"><h4>Description</h4>${descEdit
+          ? `<textarea id="cDesc" rows="7" placeholder="Add more details… Markdown supported">${esc(c.desc || '')}</textarea>
+             <div class="mdhelp"><code># Heading</code> <code>**bold**</code> <code>*italic*</code> <code>~~strike~~</code> <code>\`code\`</code> <code>- list</code> <code>1. list</code> <code>- [ ] task</code> <code>&gt; quote</code> <code>[text](url)</code> <code>---</code> <code>\`\`\`block\`\`\`</code></div>
+             <div class="inline" style="margin-top:6px"><button class="btn primary sm" data-m="desc-done">Done</button></div>`
+          : (c.desc ? `<div class="md mdbox" data-m="desc-edit" title="Click to edit">${md(c.desc)}</div>`
+                    : `<button class="mdempty" data-m="desc-edit">${icon('pencil', 14)} Add a more detailed description…</button>`)}</div>
         <div class="sec"><h4>Checklist ${cl.length ? `(${done}/${cl.length})` : ''}</h4>
           ${cl.length ? `<div class="bar"><i style="width:${Math.round(done / cl.length * 100)}%"></i></div>` : ''}
           ${cl.map(i => `<div class="cl ${i.d ? 'done' : ''}"><input type="checkbox" data-m="cl-toggle" data-k="${i.k}" ${i.d ? 'checked' : ''}><span>${esc(i.t)}</span><button class="iconbtn x" data-m="cl-del" data-k="${i.k}">${icon('x', 14)}</button></div>`).join('')}
           <div class="inline" style="margin-top:6px"><input id="clNew" placeholder="Add an item…"><button class="btn sm" data-m="cl-add">Add</button></div>
         </div>
         <div class="sec"><h4>Comments</h4>
-          <div class="inline"><textarea id="cmNew" rows="2" placeholder="Write a comment…"></textarea><button class="btn primary sm" data-m="cm-add" style="align-self:flex-start">Post</button></div>
+          <div class="inline"><textarea id="cmNew" rows="2" placeholder="Write a comment… (Markdown supported)"></textarea><button class="btn primary sm" data-m="cm-add" style="align-self:flex-start">Post</button></div>
           ${cms.map(m => `<div class="cmt">${m.by && member(m.by) ? avatar(m.by, true) : '<span class="av big" style="background:#475569">?</span>'}
-            <div class="body"><small><b>${esc(member(m.by) ? member(m.by).n : 'Someone')}</b> · ${ago(m.at)}${m.by === ME ? ` · <a href="#" data-m="cm-del" data-k="${m.k}" style="color:var(--muted)">delete</a>` : ''}</small><div class="txt">${esc(m.t)}</div></div></div>`).join('')}
+            <div class="body"><small><b>${esc(member(m.by) ? member(m.by).n : 'Someone')}</b> · ${ago(m.at)}${m.by === ME ? ` · <a href="#" data-m="cm-del" data-k="${m.k}" style="color:var(--muted)">delete</a>` : ''}</small><div class="md txt">${md(m.t)}</div></div></div>`).join('')}
         </div>
       </div>
       <div class="side">
@@ -432,6 +492,8 @@ $('#modal').addEventListener('click', e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
   const id = openCardId, m = b.dataset.m, k = b.dataset.k;
   if (m === 'close') return closeModal();
+  if (m === 'desc-edit') { if (e.target.closest('a')) return; descEdit = true; return renderCardModal('#cDesc'); }
+  if (m === 'desc-done') { descEdit = false; return renderCardModal(); }
   if (!id || !S.cards || !S.cards[id]) return;
   const c = S.cards[id];
   if (m === 'as') { W(`cards/${id}/as/${k}`, c.as && c.as[k] ? null : true); return renderCardModal(); }
@@ -469,18 +531,23 @@ function teamDialog() {
 function tagsDialog() {
   const ts = Object.entries(S.tags || {});
   showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Tags</h3><button class="iconbtn" data-m="close">${icon('x', 18)}</button></div>
-    ${ts.map(([id, t]) => `<div class="rowline"><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><input type="color" class="colorpick" value="${safeColor(t.c)}" data-t="t-color" data-k="${id}" title="Pick a colour"><input class="hex" value="${safeColor(t.c)}" maxlength="7" spellcheck="false" data-t="t-hex" data-k="${id}" title="Hex colour"><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">${icon('trash-2', 15)}</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
-    <div class="inline" style="margin-top:12px"><input type="color" class="colorpick" id="newTagColor" value="${PALETTE[keys(S.tags).length % PALETTE.length]}" title="Pick a colour"><input id="newTag" placeholder="New tag…"><button class="btn primary sm" data-t="t-add">Add</button></div>`, 'narrow');
+    ${ts.map(([id, t]) => `<div class="rowline"><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><button type="button" class="swatch" style="background:${safeColor(t.c)}" data-t="t-color" data-k="${id}" title="Pick a colour"></button><input class="hex" value="${safeColor(t.c)}" maxlength="7" spellcheck="false" data-t="t-hex" data-k="${id}" title="Hex colour"><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">${icon('trash-2', 15)}</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
+    <div class="inline" style="margin-top:12px"><button type="button" class="swatch" id="newTagColor" data-t="t-newcolor" data-color="${PALETTE[keys(S.tags).length % PALETTE.length]}" style="background:${PALETTE[keys(S.tags).length % PALETTE.length]}" title="Pick a colour"></button><input id="newTag" placeholder="New tag…"><button class="btn primary sm" data-t="t-add">Add</button></div>`, 'narrow');
 }
 $('#modal').addEventListener('click', e => {
   const b = e.target.closest('[data-t]'); if (!b) return;
   const t = b.dataset.t, k = b.dataset.k;
+  if (t === 't-color') {
+    const row = b.closest('.rowline');
+    return openPicker(b, S.tags[k].c, c => { b.style.background = c; $('[data-t=t-hex]', row).value = c; }, c => W(`tags/${k}/c`, c));
+  }
+  if (t === 't-newcolor') return openPicker(b, b.dataset.color, c => { b.style.background = c; b.dataset.color = c; }, () => {});
   if (t === 'u-del') {
     if (!confirm(`Remove ${S.users[k].n}? They will be signed out and need the team code to join again.`)) return;
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.as && c.as[k]) W(`cards/${cid}/as/${k}`, null); });
     W('users/' + k, null); refreshFilters(); return teamDialog();
   }
-  if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: safeColor($('#newTagColor').value) }); refreshFilters(); return tagsDialog(); }
+  if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: safeColor($('#newTagColor').dataset.color) }); refreshFilters(); return tagsDialog(); }
   if (t === 't-del') {
     if (!confirm(`Delete tag "${S.tags[k].n}"? It will be removed from all cards.`)) return;
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.tags && c.tags[k]) W(`cards/${cid}/tags/${k}`, null); });
@@ -490,15 +557,11 @@ $('#modal').addEventListener('click', e => {
 $('#modal').addEventListener('change', e => {
   const t = e.target.dataset.t, k = e.target.dataset.k, v = e.target.value.trim();
   if (t === 't-name' && v) { W(`tags/${k}/n`, v); refreshFilters(); }
-  if (t === 't-color') { W(`tags/${k}/c`, safeColor(e.target.value)); }
   if (t === 't-hex') {
     const h = normHex(v);
     if (h) { W(`tags/${k}/c`, h); } else toast('Enter a hex colour like #ff8800');
     return tagsDialog();
   }
-});
-$('#modal').addEventListener('input', e => {       // live-sync the hex box while dragging the colour picker
-  if (e.target.dataset.t === 't-color') { const hx = e.target.parentElement.querySelector('[data-t=t-hex]'); if (hx) hx.value = e.target.value; }
 });
 $('#modal').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
