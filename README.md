@@ -28,3 +28,11 @@ npx wrangler deploy
 ## Site
 
 Repo → Settings → Pages → `main` / `(root)` → https://jackappleteam.github.io/ultmacroboard/
+
+## Link preview
+
+Pasting the site link in Discord shows a component embed (container, image and link buttons). It is an inline
+`<script id="discord:component-embed" type="application/json">` block in the `<head>` of `index.html` (max 3000 bytes,
+link buttons only), with Open Graph tags as the fallback.
+
+Discord caches previews for about 30 minutes; re-share the link with `?v=2` to refresh. Check it at https://discord.com/developers/embeds
