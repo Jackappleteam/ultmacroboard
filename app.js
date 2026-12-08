@@ -200,10 +200,10 @@ function cardHtml(c) {
   const di = dueInfo(c.due, cl.length && done === cl.length);
   const nCm = keys(c.cm).length;
   const badges = [
-    di ? `<span class="badge ${di.cls}">🕒 ${di.label}</span>` : '',
-    c.desc ? '<span class="badge" title="Has description">☰</span>' : '',
-    cl.length ? `<span class="badge ${done === cl.length ? 'done' : ''}">☑ ${done}/${cl.length}</span>` : '',
-    nCm ? `<span class="badge">💬 ${nCm}</span>` : ''
+    di ? `<span class="badge ${di.cls}">${icon('clock', 12)} ${di.label}</span>` : '',
+    c.desc ? `<span class="badge" title="Has description">${icon('align-left', 12)}</span>` : '',
+    cl.length ? `<span class="badge ${done === cl.length ? 'done' : ''}">${icon('square-check-big', 12)} ${done}/${cl.length}</span>` : '',
+    nCm ? `<span class="badge">${icon('message-square', 12)} ${nCm}</span>` : ''
   ].join('');
   const avs = keys(c.as).filter(member).map(id => avatar(id)).join('');
   return `<article class="card" draggable="true" data-card="${c.id}">
@@ -224,12 +224,12 @@ function render() {
       <div class="lh" draggable="true" data-listdrag="${l.id}">
         <h3 data-act="rename-list" title="Click to rename">${esc(l.t)}</h3>
         <span class="count">${cs.length}</span>
-        <button class="iconbtn" data-act="del-list" title="Delete list">✕</button>
+        <button class="iconbtn" data-act="del-list" title="Delete list">${icon('trash-2', 15)}</button>
       </div>
       <div class="cards" data-cards="${l.id}">${cs.map(cardHtml).join('')}</div>
-      <footer><button class="addcard" data-act="add-card">＋ Add a card</button></footer>
+      <footer><button class="addcard" data-act="add-card">${icon('plus')} Add a card</button></footer>
     </section>`;
-  }).join('') + `<button class="addlist" data-act="add-list">＋ Add another list</button>`;
+  }).join('') + `<button class="addlist" data-act="add-list">${icon('plus')} Add another list</button>`;
   board.scrollLeft = scrollL;
   $$('.cards', board).forEach(e => { if (scrolls[e.dataset.cards]) e.scrollTop = scrolls[e.dataset.cards]; });
   if (reopen) { const id = reopen; reopen = null; const sec = $(`.list[data-list="${id}"]`); if (sec) openComposer(sec); }
@@ -238,7 +238,7 @@ function render() {
 function openComposer(sec) {
   const f = $('footer', sec); const lid = sec.dataset.list;
   f.innerHTML = `<div class="composer"><textarea rows="2" placeholder="Card title… (Enter to add)"></textarea>
-    <div class="row"><button class="btn primary sm" data-act="composer-add">Add card</button><button class="iconbtn" data-act="composer-cancel">✕</button></div></div>`;
+    <div class="row"><button class="btn primary sm" data-act="composer-add">Add card</button><button class="iconbtn" data-act="composer-cancel">${icon('x')}</button></div></div>`;
   const ta = $('textarea', f); ta.focus();
   const add = () => {
     const t = ta.value.trim(); if (!t) return;
@@ -287,7 +287,7 @@ function delList(id) {
 }
 function addListForm(btn) {
   const f = document.createElement('div'); f.className = 'addlist-form';
-  f.innerHTML = '<input placeholder="List title…"><div class="inline"><button class="btn primary sm">Add list</button><button class="iconbtn">✕</button></div>';
+  f.innerHTML = '<input placeholder="List title…"><div class="inline"><button class="btn primary sm">Add list</button><button class="iconbtn">' + icon('x') + '</button></div>';
   btn.replaceWith(f);
   const inp = $('input', f); inp.focus();
   const add = () => { const t = inp.value.trim(); if (!t) return; const last = lists().pop(); W('lists/' + uid(), { t, pos: (last ? last.pos : 0) + 1000 }); render(); };
@@ -383,13 +383,13 @@ function renderCardModal(focusSel) {
   const done = cl.filter(i => i.d).length;
   const cms = Object.entries(c.cm || {}).map(([k, v]) => ({ k, ...v })).sort((a, b) => b.at - a.at);
   showModal(`
-    <div class="mhead"><input id="cTitle" value="${esc(c.t)}" maxlength="300"><button class="iconbtn" data-m="close" title="Close">✕</button></div>
+    <div class="mhead"><input id="cTitle" value="${esc(c.t)}" maxlength="300"><button class="iconbtn" data-m="close" title="Close">${icon('x', 18)}</button></div>
     <div class="mgrid">
       <div>
         <div class="sec"><h4>Description</h4><textarea id="cDesc" rows="5" placeholder="Add more details…">${esc(c.desc || '')}</textarea></div>
         <div class="sec"><h4>Checklist ${cl.length ? `(${done}/${cl.length})` : ''}</h4>
           ${cl.length ? `<div class="bar"><i style="width:${Math.round(done / cl.length * 100)}%"></i></div>` : ''}
-          ${cl.map(i => `<div class="cl ${i.d ? 'done' : ''}"><input type="checkbox" data-m="cl-toggle" data-k="${i.k}" ${i.d ? 'checked' : ''}><span>${esc(i.t)}</span><button class="iconbtn x" data-m="cl-del" data-k="${i.k}">✕</button></div>`).join('')}
+          ${cl.map(i => `<div class="cl ${i.d ? 'done' : ''}"><input type="checkbox" data-m="cl-toggle" data-k="${i.k}" ${i.d ? 'checked' : ''}><span>${esc(i.t)}</span><button class="iconbtn x" data-m="cl-del" data-k="${i.k}">${icon('x', 14)}</button></div>`).join('')}
           <div class="inline" style="margin-top:6px"><input id="clNew" placeholder="Add an item…"><button class="btn sm" data-m="cl-add">Add</button></div>
         </div>
         <div class="sec"><h4>Comments</h4>
@@ -403,7 +403,7 @@ function renderCardModal(focusSel) {
         <div class="sec"><h4>Assigned</h4><div class="toggles">${Object.entries(S.users || {}).map(([mid, m]) => `<button class="tog ${c.as && c.as[mid] ? 'on' : ''}" style="${c.as && c.as[mid] ? 'background:#5865f2' : ''}" data-m="as" data-k="${mid}">${avatar(mid)}${esc(m.n)}</button>`).join('') || '<span class="hint">No team members yet.</span>'}</div></div>
         <div class="sec"><h4>Tags</h4><div class="toggles">${Object.entries(S.tags || {}).map(([tid, t]) => `<button class="tog ${c.tags && c.tags[tid] ? 'on' : ''}" style="${c.tags && c.tags[tid] ? `background:${t.c}` : `border-color:${t.c}`}" data-m="tag" data-k="${tid}">${esc(t.n)}</button>`).join('') || '<span class="hint">No tags yet — add them under “Tags”.</span>'}</div></div>
         <div class="sec"><h4>Due date</h4><input type="date" id="cDue" value="${esc(c.due || '')}"></div>
-        <button class="btn danger" data-m="del-card">Delete card</button>
+        <button class="btn danger" data-m="del-card">${icon('trash-2')} Delete card</button>
       </div>
     </div>`);
   const mb = $('.mbg'); if (mb) mb.scrollTop = keepScroll;
@@ -456,14 +456,14 @@ function addComment() {
 /* ───────── team / tags / identity dialogs ───────── */
 function teamDialog() {
   const us = Object.entries(S.users || {}).sort((a, b) => (a[1].joined || 0) - (b[1].joined || 0));
-  showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Team</h3><button class="iconbtn" data-m="close">✕</button></div>
+  showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Team</h3><button class="iconbtn" data-m="close">${icon('x', 18)}</button></div>
     ${us.map(([id, m]) => `<div class="rowline">${avatar(id, true)}<span style="flex:1">${esc(m.n)}${id === ME ? ' <span class="hint">(you)</span>' : ''}</span>${ADMIN && id !== ME ? `<button class="btn danger sm" data-t="u-del" data-k="${id}">Remove</button>` : ''}</div>`).join('') || '<p class="hint">No accounts yet.</p>'}
     <p class="hint" style="margin-top:12px">Everyone who signs in with Discord and the team code shows up here and can be assigned to cards.${ADMIN ? ' As an admin you can remove accounts.' : ''}</p>`, 'narrow');
 }
 function tagsDialog() {
   const ts = Object.entries(S.tags || {});
-  showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Tags</h3><button class="iconbtn" data-m="close">✕</button></div>
-    ${ts.map(([id, t]) => `<div class="rowline"><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><button class="swatch" style="background:${t.c}" data-t="t-color" data-k="${id}" title="Change colour"></button><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">✕</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
+  showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Tags</h3><button class="iconbtn" data-m="close">${icon('x', 18)}</button></div>
+    ${ts.map(([id, t]) => `<div class="rowline"><input value="${esc(t.n)}" data-t="t-name" data-k="${id}"><button class="swatch" style="background:${t.c}" data-t="t-color" data-k="${id}" title="Change colour"></button><button class="iconbtn" data-t="t-del" data-k="${id}" title="Delete">${icon('trash-2', 15)}</button></div>`).join('') || '<p class="hint">No tags yet.</p>'}
     <div class="inline" style="margin-top:12px"><input id="newTag" placeholder="New tag…"><button class="btn primary sm" data-t="t-add">Add</button></div>`, 'narrow');
 }
 function nextColor(c) { return PALETTE[(PALETTE.indexOf(c) + 1) % PALETTE.length]; }
@@ -502,22 +502,7 @@ $('.top').addEventListener('click', e => {
   if (act === 'team') teamDialog();
   if (act === 'tags') tagsDialog();
   if (act === 'lock') { delCookie('umb_session'); location.reload(); }
-  if (act === 'export') {
-    const blob = new Blob([JSON.stringify(S, null, 2)], { type: 'application/json' });
-    const el = document.createElement('a'); el.href = URL.createObjectURL(blob);
-    el.download = `ultmacroboard-${new Date().toISOString().slice(0, 10)}.json`; el.click(); URL.revokeObjectURL(el.href);
-  }
-  if (act === 'import') $('#importFile').click();
 });
-$('#importFile').addEventListener('change', async e => {
-  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
-  try {
-    const d = JSON.parse(await f.text());
-    if (typeof d !== 'object' || !d.lists) throw new Error('bad file');
-    if (!confirm('Replace the whole board with this backup? Current data will be overwritten.')) return;
-    seq++; await Store.replace(d); S = d; refreshFilters(); render(); toast('Backup restored');
-  } catch { toast('That file is not a valid board backup'); }
-});
-
+hydrateIcons();
 boot();
 })();

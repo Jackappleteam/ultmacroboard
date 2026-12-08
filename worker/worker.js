@@ -194,7 +194,6 @@ export class Board {
       }
       const text = request.method === 'DELETE' ? '' : await request.text();
       if (text.length > MAX_BODY) return Response.json({ error: 'too large' }, { status: 413 });
-      if (request.method === 'PUT' && !path) return await this.replaceAll(JSON.parse(text));
       if (!path) return Response.json({ error: 'path required' }, { status: 400 });
       return await this.mutate(path, request.method === 'DELETE', request.method === 'DELETE' ? null : JSON.parse(text), uid, admin);
     } catch (e) { return Response.json({ error: 'bad request' }, { status: 400 }); }
@@ -223,22 +222,6 @@ export class Board {
     }
     this.v++; writes.__v = this.v;
     await this.state.storage.put(writes);
-    return Response.json({ v: this.v });
-  }
-  async replaceAll(doc) {
-    if (!doc || typeof doc !== 'object') throw new Error('bad doc');
-    const entries = {};
-    for (const c of Object.keys(doc)) {
-      if (c === 'users' || c === 'members') continue;          // accounts are never imported
-      if (!COLLECTIONS.includes(c)) throw new Error('bad doc');
-      if (c === 'meta') entries.meta = doc.meta;
-      else for (const [id, o] of Object.entries(doc[c] || {})) { if (!SEG_RE.test(id) || BAD_SEG.has(id)) throw new Error('bad id'); entries[c + '/' + id] = o; }
-    }
-    for (const [k, val] of this.docs) if (k.startsWith('users/')) entries[k] = val;   // keep accounts
-    await this.state.storage.deleteAll();
-    this.docs = new Map(Object.entries(entries)); this.v++;
-    const all = { ...entries, __v: this.v }; const ks = Object.keys(all);
-    for (let i = 0; i < ks.length; i += 100) await this.state.storage.put(Object.fromEntries(ks.slice(i, i + 100).map(k => [k, all[k]])));
     return Response.json({ v: this.v });
   }
 }
