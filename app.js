@@ -204,11 +204,6 @@ function refreshFilters() {
 }
 
 /* ───────── board rendering ───────── */
-function createdBy(c, short) {
-  const u = c.by && member(c.by); if (!u) return '';
-  const d = c.ts ? new Date(c.ts).toLocaleDateString(undefined, short ? { month: 'short', day: 'numeric' } : { year: 'numeric', month: 'short', day: 'numeric' }) : '';
-  return `<div class="cby" title="Created by ${esc(u.n)}">${avatar(c.by, 'sm')}<span>${esc(u.n)}</span>${d ? `<span class="dot">·</span><span>${d}</span>` : ''}</div>`;
-}
 function cardHtml(c) {
   const chips = sortedTags().map(x => x.id).filter(id => c.tags && c.tags[id]).map(id => `<span class="chip" style="background:${safeColor(tag(id).c)}">${esc(tag(id).n)}</span>`).join('');
   const cl = Object.values(c.cl || {}); const done = cl.filter(i => i.d).length;
@@ -225,7 +220,6 @@ function cardHtml(c) {
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <div class="ct">${esc(c.t)}</div>
     ${(badges || avs) ? `<div class="cm">${badges}<span class="avs">${avs}</span></div>` : ''}
-    ${createdBy(c, true)}
   </article>`;
 }
 
