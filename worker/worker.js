@@ -7,6 +7,7 @@
 //
 // Everyone can VIEW the board (read-only, no login). Only team members can edit: existing members, admins,
 // and anyone whose Discord ID an admin added to the allowed list (Team dialog) once they sign in with Discord.
+// Cards marked "Team only" (priv: true) are filtered out on the server for everyone who isn't a team member.
 
 const SITES = ['https://jackappleteam.github.io/ultmacroboard/', 'http://localhost:8000/'];
 const ORIGINS = ['https://jackappleteam.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
@@ -191,7 +192,10 @@ export class Board {
         const me = member ? { id: uid, admin } : null;
         if (Number(url.searchParams.get('v')) === this.v) return Response.json({ v: this.v, same: true, me });
         let data = this.snapshot();
-        if (!admin) { const { allow, ...pub } = data; data = pub; }   // the allowed-ID list is only for admins
+        if (!admin) { const { allow, ...rest } = data; data = rest; }   // the allowed-ID list is only for admins
+        if (!member && data.cards) {                                     // "team only" cards never leave the server for the public
+          data = { ...data, cards: Object.fromEntries(Object.entries(data.cards).filter(([, c]) => !(c && c.priv))) };
+        }
         return Response.json({ v: this.v, data, me });
       }
       if (!member) return Response.json({ error: 'unauthorized' }, { status: 401 });

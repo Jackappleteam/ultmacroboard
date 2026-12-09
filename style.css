@@ -218,3 +218,6 @@ img.av{object-fit:cover;background:#475569}
 .idtxt{font-family:ui-monospace,Consolas,monospace;font-size:13px}
 .av.idic{display:inline-flex;align-items:center;justify-content:center;color:var(--muted);background:#1a1a1a}
 #allowId{flex:1;min-width:0;font-family:ui-monospace,Consolas,monospace}
+
+.badge.priv{color:#fbbf24;border-color:#78350f66}
+.ro .mbox [data-m=priv]{display:none}
