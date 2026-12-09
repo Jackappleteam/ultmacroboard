@@ -198,7 +198,7 @@ function cardHtml(c) {
   const di = dueInfo(c.due, cl.length && done === cl.length);
   const nCm = keys(c.cm).length;
   const badges = [
-    c.priv ? `<span class="badge priv" title="Team only: hidden from the public">${icon('lock', 12)} Team only</span>` : '',
+    c.priv ? `<span class="badge priv" title="Hidden from the public (team only)">${icon('eye-off', 12)}</span>` : '',
     di ? `<span class="badge ${di.cls}">${icon('clock', 12)} ${di.label}</span>` : '',
     c.desc ? `<span class="badge" title="Has description">${icon('align-left', 12)}</span>` : '',
     cl.length ? `<span class="badge ${done === cl.length ? 'done' : ''}">${icon('square-check-big', 12)} ${done}/${cl.length}</span>` : '',
@@ -464,7 +464,7 @@ function renderCardModal(focusSel) {
         <div class="sec"><h4>List</h4><select id="cList">${lists().map(l => `<option value="${l.id}" ${l.id === c.list ? 'selected' : ''}>${esc(l.t)}</option>`).join('')}</select></div>
         <div class="sec"><h4>Assigned</h4><div class="toggles">${Object.entries(S.users || {}).map(([mid, m]) => `<button class="tog ${c.as && c.as[mid] ? 'on' : ''}" style="${c.as && c.as[mid] ? 'background:#5865f2' : ''}" data-m="as" data-k="${mid}">${avatar(mid)}${esc(m.n)}</button>`).join('') || '<span class="hint">No team members yet.</span>'}</div></div>
         <div class="sec"><h4>Tags</h4><div class="toggles">${sortedTags().map(({ id: tid, t }) => `<button class="tog ${c.tags && c.tags[tid] ? 'on' : ''}" style="${c.tags && c.tags[tid] ? `background:${safeColor(t.c)}` : `border-color:${safeColor(t.c)}`}" data-m="tag" data-k="${tid}">${esc(t.n)}</button>`).join('') || '<span class="hint">No tags yet — add them under “Tags”.</span>'}</div></div>
-        ${ME ? `<div class="sec"><h4>Visibility</h4><button class="tog ${c.priv ? 'on' : ''}" style="${c.priv ? 'background:#b45309' : ''}" data-m="priv">${icon('lock', 14)} Team only</button><p class="hint" style="margin:6px 0 0">${c.priv ? 'Only signed-in team members can see this card.' : 'Visible to everyone. Turn on to hide it from the public.'}</p></div>` : ''}
+        ${ME ? `<div class="sec"><h4>Visibility</h4><button class="tog ${c.priv ? 'on' : ''}" style="${c.priv ? 'background:#b45309' : ''}" data-m="priv">${icon('eye-off', 14)} Team only</button><p class="hint" style="margin:6px 0 0">${c.priv ? 'Only signed-in team members can see this card.' : 'Visible to everyone. Turn on to hide it from the public.'}</p></div>` : ''}
         <div class="sec"><h4>Due date</h4><input type="date" id="cDue" value="${esc(c.due || '')}"></div>
         <button class="btn danger" data-m="del-card">${icon('trash-2')} Delete card</button>
       </div>
