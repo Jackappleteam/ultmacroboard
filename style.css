@@ -221,3 +221,7 @@ img.av{object-fit:cover;background:#475569}
 
 .badge.priv{color:#fbbf24}
 .ro .mbox [data-m=priv]{display:none}
+
+/* crawler-readable heading and intro (visually hidden, the board is the visible content) */
+.seo{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+.noscript{margin:0;padding:24px;text-align:center;color:var(--muted)}
