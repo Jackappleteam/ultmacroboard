@@ -70,6 +70,8 @@ function normHex(v) {
   return /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null;
 }
 const member = id => (S.users || {})[id];
+const imgUrl = id => API + '/img/' + id;
+const imagesOf = c => Object.entries(c.img || {}).map(([k, v]) => ({ k, ...v })).sort((a, b) => a.at - b.at);
 const tag = id => (S.tags || {})[id];
 // tags in their saved order (tags without a position keep their original order)
 function sortedTags() {
@@ -197,15 +199,19 @@ function cardHtml(c) {
   const cl = Object.values(c.cl || {}); const done = cl.filter(i => i.d).length;
   const di = dueInfo(c.due, cl.length && done === cl.length);
   const nCm = keys(c.cm).length;
+  const ims = imagesOf(c);
   const badges = [
+    ims.length ? `<span class="badge" title="${ims.length} image${ims.length > 1 ? 's' : ''}">${icon('image', 12)} ${ims.length}</span>` : '',
     c.priv ? `<span class="badge priv" title="Hidden from the public (team only)">${icon('eye-off', 12)}</span>` : '',
     di ? `<span class="badge ${di.cls}">${icon('clock', 12)} ${di.label}</span>` : '',
     c.desc ? `<span class="badge" title="Has description">${icon('align-left', 12)}</span>` : '',
     cl.length ? `<span class="badge ${done === cl.length ? 'done' : ''}">${icon('square-check-big', 12)} ${done}/${cl.length}</span>` : '',
     nCm ? `<span class="badge">${icon('message-square', 12)} ${nCm}</span>` : ''
   ].join('');
+  const cover = ims.length ? `<img class="cover" src="${esc(imgUrl(ims[0].k))}" alt="" loading="lazy" draggable="false">` : '';
   const avs = keys(c.as).filter(member).map(id => avatar(id)).join('');
   return `<article class="card" draggable="${ME ? 'true' : 'false'}" data-card="${c.id}">
+    ${cover}
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <div class="ct">${esc(c.t)}</div>
     ${(badges || avs) ? `<div class="cm">${badges}<span class="avs">${avs}</span></div>` : ''}
@@ -437,6 +443,7 @@ function renderCardModal(focusSel) {
   const keepScroll = $('.mbg') ? $('.mbg').scrollTop : 0;
   const cl = Object.entries(c.cl || {}).map(([k, v]) => ({ k, ...v })).sort((a, b) => a.o - b.o);
   const done = cl.filter(i => i.d).length;
+  const ims = imagesOf(c);
   const cms = Object.entries(c.cm || {}).map(([k, v]) => ({ k, ...v })).sort((a, b) => b.at - a.at);
   showModal(`
     <div class="mhead"><input id="cTitle" value="${esc(c.t)}" maxlength="300"><button class="iconbtn" data-m="close" title="Close">${icon('x', 18)}</button></div>
@@ -449,6 +456,10 @@ function renderCardModal(focusSel) {
              <div class="inline" style="margin-top:6px"><button class="btn primary sm" data-m="desc-done">Done</button></div>`
           : (c.desc ? `<div class="md mdbox" data-m="desc-edit" title="Click to edit">${md(c.desc)}</div>`
                     : ME ? `<button class="mdempty" data-m="desc-edit">${icon('pencil', 14)} Add a more detailed description…</button>` : '<span class="hint">No description.</span>')}</div>
+        ${ims.length || ME ? `<div class="sec"><h4>Images ${ims.length ? `(${ims.length})` : ''}</h4>
+          ${ims.length ? `<div class="gal">${ims.map(i => `<div class="thumb"><img src="${esc(imgUrl(i.k))}" alt="" loading="lazy" draggable="false" data-m="view" data-k="${i.k}">${ME ? `<button class="iconbtn x" data-m="img-del" data-k="${i.k}" title="Remove image">${icon('x', 14)}</button>` : ''}</div>`).join('')}</div>` : ''}
+          ${ME ? `<div class="inline" style="margin-top:6px"><label class="btn sm addimg">${icon('image-plus', 14)} Add image<input type="file" id="imgFile" accept="image/png,image/jpeg,image/webp,image/gif" multiple hidden></label><span class="hint">or paste / drop an image</span></div>` : ''}
+        </div>` : ''}
         <div class="sec"><h4>Checklist ${cl.length ? `(${done}/${cl.length})` : ''}</h4>
           ${cl.length ? `<div class="bar"><i style="width:${Math.round(done / cl.length * 100)}%"></i></div>` : ''}
           ${cl.map(i => `<div class="cl ${i.d ? 'done' : ''}"><input type="checkbox" data-m="cl-toggle" data-k="${i.k}" ${i.d ? 'checked' : ''}><span>${esc(i.t)}</span><button class="iconbtn x" data-m="cl-del" data-k="${i.k}">${icon('x', 14)}</button></div>`).join('')}
@@ -485,6 +496,7 @@ $('#modal').addEventListener('change', e => {
   if (e.target.id === 'cDesc') W(`cards/${id}/desc`, e.target.value.trim() ? e.target.value : null);
   if (e.target.dataset.m === 'cl-toggle') W(`cards/${id}/cl/${e.target.dataset.k}/d`, e.target.checked);
   if (e.target.dataset.m === 'cl-toggle') renderCardModal();
+  if (e.target.id === 'imgFile') { const fs = [...e.target.files]; e.target.value = ''; uploadImages(fs); }
 });
 $('#modal').addEventListener('click', e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
@@ -495,6 +507,8 @@ $('#modal').addEventListener('click', e => {
   if (!id || !S.cards || !S.cards[id]) return;
   const c = S.cards[id];
   if (m === 'priv') { W(`cards/${id}/priv`, c.priv ? null : true); return renderCardModal(); }
+  if (m === 'view') return openLightbox(k);
+  if (m === 'img-del') { W(`cards/${id}/img/${k}`, null); return renderCardModal(); }
   if (m === 'as') { W(`cards/${id}/as/${k}`, c.as && c.as[k] ? null : true); return renderCardModal(); }
   if (m === 'tag') { W(`cards/${id}/tags/${k}`, c.tags && c.tags[k] ? null : true); return renderCardModal(); }
   if (m === 'cl-del') { W(`cards/${id}/cl/${k}`, null); return renderCardModal(); }
@@ -519,6 +533,76 @@ function addComment() {
   W(`cards/${openCardId}/cm/${uid()}`, { t, by: ME, at: Date.now() });
   renderCardModal();
 }
+
+/* ───────── images ───────── */
+const MAX_IMG = 1500 * 1024, MAX_DIM = 1920, MAX_PER_CARD = 20;
+async function shrink(file) {
+  if (file.type === 'image/gif') { if (file.size > MAX_IMG) throw new Error('GIF is over 1.5 MB'); const bm = await createImageBitmap(file); return { blob: file, w: bm.width, h: bm.height }; }
+  const bm = await createImageBitmap(file);
+  let scale = Math.min(1, MAX_DIM / Math.max(bm.width, bm.height)), q = 0.88;
+  for (let i = 0; i < 6; i++) {
+    const w = Math.max(1, Math.round(bm.width * scale)), h = Math.max(1, Math.round(bm.height * scale));
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'); cx.drawImage(bm, 0, 0, w, h);
+    let blob = await new Promise(r => cv.toBlob(r, 'image/webp', q));
+    if (!blob || blob.type !== 'image/webp') blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', q));   // browsers without WebP encoding
+    if (blob && blob.size <= MAX_IMG) return { blob, w, h };
+    scale *= 0.8; q = Math.max(0.6, q - 0.08);
+  }
+  throw new Error('Image is too large');
+}
+async function uploadImages(files) {
+  const cid = openCardId; if (!ME || !cid || !S.cards || !S.cards[cid]) return;
+  files = files.filter(f => /^image\/(png|jpe?g|webp|gif)$/.test(f.type));
+  if (!files.length) return toast('Choose a PNG, JPG, WebP or GIF image');
+  const room = MAX_PER_CARD - keys(S.cards[cid].img).length;
+  if (room <= 0) return toast('This card already has ' + MAX_PER_CARD + ' images');
+  if (files.length > room) { files = files.slice(0, room); toast('Only ' + room + ' more image' + (room > 1 ? 's' : '') + ' fit on this card'); }
+  pending++; setSync(); toast('Uploading ' + files.length + ' image' + (files.length > 1 ? 's' : '') + '…', 20000);
+  let ok = 0;
+  try {
+    for (const f of files) {
+      try {
+        const { blob, w, h } = await shrink(f);
+        const r = await fetch(API + '/api/img', { method: 'POST', headers: { Authorization: 'Bearer ' + TOKEN }, body: blob });
+        if (r.status === 401) { delCookie('umb_session'); location.reload(); return; }
+        if (!r.ok) throw new Error(r.status === 415 ? 'Unsupported image' : 'Upload failed (' + r.status + ')');
+        const { id } = await r.json();
+        if (!S.cards[cid]) return;
+        W(`cards/${cid}/img/${id}`, { w, h, by: ME, at: Date.now() }); ok++;
+        if (openCardId === cid) renderCardModal();
+      } catch (e) { console.error(e); toast(e.message || 'Upload failed', 5000); }
+    }
+  } finally { pending--; setSync(); }
+  if (ok) toast(ok + ' image' + (ok > 1 ? 's' : '') + ' added');
+}
+document.addEventListener('paste', e => {
+  if (!openCardId || $('#modal').hidden || !ME) return;
+  const fs = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/'));
+  if (fs.length) { e.preventDefault(); uploadImages(fs); }
+});
+$('#modal').addEventListener('dragover', e => { if (openCardId && ME && [...(e.dataTransfer.types || [])].includes('Files')) e.preventDefault(); });
+$('#modal').addEventListener('drop', e => {
+  if (!openCardId || !ME || !e.dataTransfer || !e.dataTransfer.files.length) return;
+  e.preventDefault(); uploadImages([...e.dataTransfer.files]);
+});
+function closeLightbox() { const l = $('#lightbox'); if (l) l.remove(); }
+function openLightbox(imgId) {
+  const c = S.cards && S.cards[openCardId]; if (!c) return;
+  const ims = imagesOf(c); let at = Math.max(0, ims.findIndex(i => i.k === imgId));
+  closeLightbox();
+  const lb = document.createElement('div'); lb.id = 'lightbox';
+  const show = () => {
+    lb.innerHTML = `<img src="${esc(imgUrl(ims[at].k))}" alt="">${ims.length > 1 ? `<span class="lbn">${at + 1} / ${ims.length}</span>` : ''}<button class="iconbtn lbx" title="Close">${icon('x', 22)}</button>`;
+    $('.lbx', lb).onclick = ev => { ev.stopPropagation(); closeLightbox(); };
+  };
+  lb.addEventListener('click', e => { if (e.target.tagName === 'IMG' && ims.length > 1) { at = (at + 1) % ims.length; show(); } else if (e.target.tagName !== 'IMG') closeLightbox(); });
+  document.body.appendChild(lb); show();
+}
+document.addEventListener('keydown', e => {
+  const lb = $('#lightbox'); if (!lb) return;
+  if (e.key === 'Escape') { e.stopPropagation(); closeLightbox(); }
+}, true);
 
 /* ───────── team / tags / identity dialogs ───────── */
 function teamDialog(focusId) {

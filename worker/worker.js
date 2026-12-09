@@ -7,6 +7,7 @@
 //
 // Everyone can VIEW the board (read-only, no login). Only team members can edit: existing members, admins,
 // and anyone whose Discord ID an admin added to the allowed list (Team dialog) once they sign in with Discord.
+// Images: uploaded by members to /api/img (stored in the Durable Object), served publicly from /img/<random id>.
 // Cards marked "Team only" (priv: true) are filtered out on the server for everyone who isn't a team member.
 
 const SITES = ['https://jackappleteam.github.io/ultmacroboard/', 'http://localhost:8000/'];
@@ -15,6 +16,9 @@ const COLLECTIONS = ['lists', 'cards', 'tags', 'users', 'allow', 'meta'];
 const ID_RE = /^[0-9]{15,25}$/;
 const SESSION_MS = 14 * 864e5;
 const MAX_BODY = 64 * 1024;
+const MAX_IMG = 1536 * 1024;                  // per image, after the browser has resized/compressed it (Durable Object values max 2 MB)
+const MAX_IMGS_PER_CARD = 20;
+const IMG_ID_RE = /^[a-f0-9]{32}$/;
 const BAD_SEG = new Set(['__proto__', 'constructor', 'prototype']);
 const SEG_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -79,6 +83,15 @@ const newSession = async (env, id) => {
   return { token: await sign(env, { t: 'session', uid: id, exp }), exp };
 };
 
+// only real raster images are stored (type comes from the file's own bytes, never from the client)
+function sniffImage(b) {
+  if (b.length > 12 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38) return 'image/gif';
+  if (b.length > 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50) return 'image/webp';
+  return null;
+}
+
 /* ───────── routes ───────── */
 export default {
   async fetch(req, env) {
@@ -92,6 +105,34 @@ export default {
         : new Response('DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET are not set on the Worker.', { status: 500 });
     }
     const redirectUri = url.origin + '/auth/discord/callback';
+
+    // images are served by unguessable id (they only appear in card data the viewer is allowed to see)
+    if (url.pathname.startsWith('/img/') && req.method === 'GET') {
+      const id = url.pathname.slice(5);
+      if (!IMG_ID_RE.test(id)) return new Response('Not found', { status: 404 });
+      const r = await boardStub(env).fetch('https://do/img/' + id);
+      if (!r.ok) return new Response('Not found', { status: 404 });
+      return new Response(r.body, { headers: {
+        'Content-Type': r.headers.get('Content-Type') || 'application/octet-stream',
+        'Cache-Control': 'public, max-age=31536000, immutable',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'Access-Control-Allow-Origin': '*'
+      } });
+    }
+    if (url.pathname === '/api/img' && req.method === 'POST') {
+      const tok = (req.headers.get('Authorization') || '').replace(/^Bearer /, '');
+      const s = tok ? await read(env, tok, 'session') : null;
+      if (!s) return json(req, { error: 'unauthorized' }, 401);
+      if (Number(req.headers.get('Content-Length') || 0) > MAX_IMG) return json(req, { error: 'image too large' }, 413);
+      const buf = await req.arrayBuffer();
+      if (!buf.byteLength || buf.byteLength > MAX_IMG) return json(req, { error: 'image too large' }, 413);
+      const type = sniffImage(new Uint8Array(buf));
+      if (!type) return json(req, { error: 'not a supported image (png, jpg, webp, gif)' }, 415);
+      const r = await boardStub(env).fetch('https://do/img', { method: 'POST', body: buf, headers: { 'X-Uid': s.uid, 'X-Type': type } });
+      return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(req) } });
+    }
 
     // 1) send the browser to Discord
     if (url.pathname === '/auth/discord/login') {
@@ -151,7 +192,9 @@ export class Board {
   constructor(state) {
     this.state = state; this.docs = new Map(); this.v = 1; this.cache = null;
     state.blockConcurrencyWhile(async () => {
-      for (const [k, val] of await state.storage.list()) { if (k === '__v') this.v = val; else this.docs.set(k, val); }
+      const v = await state.storage.get('__v'); if (v) this.v = v;
+      // load the board documents only; image blobs (img/…) stay in storage and are read on demand
+      for (const p of ['lists/', 'cards/', 'tags/', 'users/', 'allow/', 'meta']) for (const [k, val] of await state.storage.list({ prefix: p })) this.docs.set(k, val);
     });
   }
   snapshot() {
@@ -178,6 +221,17 @@ export class Board {
         this.docs.set(key, rec); this.v++;
         await this.state.storage.put({ [key]: rec, __v: this.v });
         return Response.json(rec);
+      }
+      if (url.pathname === '/img' && request.method === 'POST') {
+        const iu = request.headers.get('X-Uid');
+        if (!iu || !this.docs.has('users/' + iu)) return Response.json({ error: 'unauthorized' }, { status: 401 });
+        const id = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+        await this.state.storage.put('img/' + id, { t: request.headers.get('X-Type'), d: await request.arrayBuffer(), by: iu, at: Date.now() });
+        return Response.json({ id });
+      }
+      if (url.pathname.startsWith('/img/') && request.method === 'GET') {
+        const r = await this.state.storage.get('img/' + url.pathname.slice(5));
+        return r ? new Response(r.d, { headers: { 'Content-Type': r.t } }) : new Response('none', { status: 404 });
       }
       if (url.pathname.startsWith('/allow/')) {
         const id = url.pathname.slice(7); if (!SEG_RE.test(id)) return new Response('bad', { status: 400 });
@@ -227,6 +281,22 @@ export class Board {
         const old = this.docs.get(key);
         if (old) { if (old.by) val.by = old.by; else delete val.by; }   // existing card: keep the original creator
         else { val.by = uid; val.ts = Date.now(); }
+        if (old && old.img) val.img = old.img; else delete val.img;      // images are attached one by one, never in a whole-card write
+      }
+      if (rest[0] === 'img') {                                          // cards/<id>/img/<imageId>
+        if (rest.length !== 2 || !IMG_ID_RE.test(rest[1])) return Response.json({ error: 'forbidden' }, { status: 403 });
+        if (!del) {
+          const card = this.docs.get(key);
+          if (!card) return Response.json({ v: this.v, ignored: true });
+          if (!(await this.state.storage.get('img/' + rest[1]))) return Response.json({ error: 'unknown image' }, { status: 400 });
+          if (!(card.img && card.img[rest[1]]) && Object.keys(card.img || {}).length >= MAX_IMGS_PER_CARD) return Response.json({ error: 'too many images' }, { status: 403 });
+          val = { w: Math.min(9999, Math.max(1, Math.round(Number(val && val.w) || 1))), h: Math.min(9999, Math.max(1, Math.round(Number(val && val.h) || 1))), by: uid, at: Date.now() };
+        }
+      }
+      if (del) {                                                        // removing an image or a card also deletes the stored files
+        const old = this.docs.get(key);
+        if (!rest.length) for (const iid of Object.keys((old && old.img) || {})) await this.state.storage.delete('img/' + iid);
+        else if (rest[0] === 'img' && old && old.img && old.img[rest[1]]) await this.state.storage.delete('img/' + rest[1]);
       }
     }
     const writes = {};

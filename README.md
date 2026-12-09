@@ -6,6 +6,7 @@ Trello-style board for the Ult Macro devs. Static site on GitHub Pages + Cloudfl
 - Team members sign in with Discord (name + avatar are used everywhere) to edit; login lasts 14 days
 - Admins (`ADMIN_DISCORD_IDS` in `worker/wrangler.toml`) add allowed Discord IDs under Team, and can remove accounts.
   Anyone on the allowed list joins automatically the first time they sign in. Existing members keep their access.
+- Images on cards (upload, paste or drop; resized in the browser, stored in the Worker's Durable Object, shown as a card cover and a gallery with a lightbox)
 - Lists, cards, drag and drop, assignees, tags, due dates, checklists, comments, filters
 
 ## One-time Discord setup
