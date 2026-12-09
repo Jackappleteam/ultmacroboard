@@ -7,6 +7,7 @@
 //
 // Everyone can VIEW the board (read-only, no login). Only team members can edit: existing members, admins,
 // and anyone whose Discord ID an admin added to the allowed list (Team dialog) once they sign in with Discord.
+// Activity log: every create / edit / move / delete is recorded here on the server (log/…), and only team members can read it (/api/log).
 // Images: uploaded by members to /api/img (stored in the Durable Object), served publicly from /img/<random id>.
 // Cards marked "Team only" (priv: true) are filtered out on the server for everyone who isn't a team member.
 
@@ -18,10 +19,12 @@ const SESSION_MS = 14 * 864e5;
 const MAX_BODY = 64 * 1024;
 const MAX_IMG = 1536 * 1024;                  // per image, after the browser has resized/compressed it (Durable Object values max 2 MB)
 const MAX_IMGS_PER_CARD = 20;
+const MAX_LOG = 5000;                          // newest activity entries kept
 const IMG_ID_RE = /^[a-f0-9]{32}$/;
 const BAD_SEG = new Set(['__proto__', 'constructor', 'prototype']);
 const SEG_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const enc = new TextEncoder(), dec = new TextDecoder();
+const trunc = (s, n = 140) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 
 /* ───────── helpers ───────── */
 const corsHeaders = req => {
@@ -134,6 +137,14 @@ export default {
       return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(req) } });
     }
 
+    if (url.pathname === '/api/log' && req.method === 'GET') {        // activity log: team members only
+      const tok = (req.headers.get('Authorization') || '').replace(/^Bearer /, '');
+      const s = tok ? await read(env, tok, 'session') : null;
+      if (!s) return json(req, { error: 'unauthorized' }, 401);
+      const r = await boardStub(env).fetch('https://do/log' + url.search, { headers: { 'X-Uid': s.uid } });
+      return new Response(r.body, { status: r.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(req) } });
+    }
+
     // 1) send the browser to Discord
     if (url.pathname === '/auth/discord/login') {
       const ret = url.searchParams.get('return') || SITES[0];
@@ -190,11 +201,13 @@ export default {
 /* ───────── Durable Object: the board data ───────── */
 export class Board {
   constructor(state) {
-    this.state = state; this.docs = new Map(); this.v = 1; this.cache = null;
+    this.state = state; this.docs = new Map(); this.v = 1; this.cache = null; this.log = []; this.logN = 0;
     state.blockConcurrencyWhile(async () => {
       const v = await state.storage.get('__v'); if (v) this.v = v;
       // load the board documents only; image blobs (img/…) stay in storage and are read on demand
       for (const p of ['lists/', 'cards/', 'tags/', 'users/', 'allow/', 'meta']) for (const [k, val] of await state.storage.list({ prefix: p })) this.docs.set(k, val);
+      for (const [, e] of await state.storage.list({ prefix: 'log/' })) this.log.push(e);
+      this.logN = this.log.length ? this.log[this.log.length - 1].i : 0;
     });
   }
   snapshot() {
@@ -218,9 +231,28 @@ export class Board {
         const p = JSON.parse(await request.text());
         const old = this.docs.get(key) || {};
         const rec = { n: String(p.n).slice(0, 64), av: String(p.av).slice(0, 300), joined: old.joined || Date.now() };
+        const isNew = !this.docs.has(key);
         this.docs.set(key, rec); this.v++;
         await this.state.storage.put({ [key]: rec, __v: this.v });
+        if (isNew) await this.addLog(id, { a: 'create', w: 'team', d: 'joined the team' });
         return Response.json(rec);
+      }
+      if (url.pathname === '/log' && request.method === 'GET') {
+        const lu = request.headers.get('X-Uid');
+        if (!lu || !this.docs.has('users/' + lu)) return Response.json({ error: 'unauthorized' }, { status: 401 });
+        const q = url.searchParams;
+        const limit = Math.min(200, Math.max(10, Number(q.get('limit')) || 100)), before = Number(q.get('before')) || Infinity;
+        const fu = q.get('u'), fa = q.get('a'), fw = q.get('w'), from = Number(q.get('from')) || 0, text = (q.get('q') || '').toLowerCase().trim();
+        const items = []; let more = false;
+        for (let i = this.log.length - 1; i >= 0; i--) {
+          const e = this.log[i];
+          if (e.i >= before || (fu && e.u !== fu) || (fa && e.a !== fa) || (fw && e.w !== fw) || (from && e.at < from)) continue;
+          if (text && !`${e.un} ${e.d} ${e.ct || ''} ${e.f || ''} ${e.t || ''}`.toLowerCase().includes(text)) continue;
+          if (items.length >= limit) { more = true; break; }
+          items.push(e);
+        }
+        const actors = {}; for (const e of this.log) actors[e.u] = e.un;
+        return Response.json({ items, more, total: this.log.length, actors: Object.entries(actors).map(([id, n]) => ({ id, n })) });
       }
       if (url.pathname === '/img' && request.method === 'POST') {
         const iu = request.headers.get('X-Uid');
@@ -258,6 +290,91 @@ export class Board {
       if (!path) return Response.json({ error: 'path required' }, { status: 400 });
       return await this.mutate(path, request.method === 'DELETE', request.method === 'DELETE' ? null : JSON.parse(text), uid, admin);
     } catch (e) { return Response.json({ error: 'bad request' }, { status: 400 }); }
+  }
+  // ── activity log ──
+  async addLog(uid, e) {
+    const now = Date.now(), u = this.docs.get('users/' + uid);
+    const rec = { at: now, u: uid, un: u ? u.n : 'Someone', a: e.a, w: e.w, d: trunc(e.d, 160) };
+    if (e.c) { rec.c = e.c; rec.ct = trunc(e.ct, 100); }
+    if (e.f != null && e.f !== '') rec.f = trunc(e.f);
+    if (e.t != null && e.t !== '') rec.t = trunc(e.t);
+    if (e.s) rec.s = e.s;
+    if (e.a === 'edit') {                       // the same edit repeated within 2 minutes (typing, toggling) updates one entry
+      for (let i = this.log.length - 1; i >= 0 && i >= this.log.length - 15; i--) {
+        const p = this.log[i];
+        if (now - p.at > 120000) break;
+        if (p.u === uid && p.a === 'edit' && p.w === rec.w && p.c === rec.c && p.d === rec.d && (p.s || '') === (rec.s || '')) {
+          p.at = now; p.n = (p.n || 1) + 1; if (rec.t !== undefined) p.t = rec.t; else delete p.t;
+          await this.state.storage.put('log/' + String(p.i).padStart(9, '0'), p); return;
+        }
+      }
+    }
+    rec.i = ++this.logN; this.log.push(rec);
+    await this.state.storage.put('log/' + String(rec.i).padStart(9, '0'), rec);
+    if (this.log.length > MAX_LOG + 200) {      // keep the newest MAX_LOG
+      const drop = this.log.splice(0, this.log.length - MAX_LOG);
+      await this.state.storage.delete(drop.map(x => 'log/' + String(x.i).padStart(9, '0')));
+    }
+  }
+  // turn a write into a readable log event (null = not worth logging, e.g. reordering)
+  describe(seg, rest, del, val) {
+    const col = seg[0], id = seg[1], old = this.docs.get(col + '/' + id);
+    const meta = this.docs.get('meta');
+    if (!(meta && meta.seeded)) return null;            // the one-time starter lists and tags aren't activity
+    const listName = k => { const l = this.docs.get('lists/' + k); return l ? l.t : 'a list'; };
+    const userName = k => { const x = this.docs.get('users/' + k); return x ? x.n : 'someone'; };
+    const tagName = k => { const x = this.docs.get('tags/' + k); return x ? x.n : 'a tag'; };
+    if (col === 'lists') {
+      if (!rest.length) return del ? { a: 'delete', w: 'list', d: `deleted the list "${trunc(old && old.t, 60)}"` } : (old ? null : { a: 'create', w: 'list', d: `created the list "${trunc(val && val.t, 60)}"` });
+      if (rest[0] === 't' && old) return { a: 'edit', w: 'list', d: 'renamed a list', f: old.t, t: val };
+      return null;
+    }
+    if (col === 'tags') {
+      if (!rest.length) return del ? { a: 'delete', w: 'tag', d: `deleted the tag "${trunc(old && old.n, 60)}"` } : (old ? null : { a: 'create', w: 'tag', d: `created the tag "${trunc(val && val.n, 60)}"` });
+      if (rest[0] === 'n' && old) return { a: 'edit', w: 'tag', d: 'renamed a tag', f: old.n, t: val };
+      if (rest[0] === 'c' && old) return { a: 'edit', w: 'tag', d: `changed the colour of "${trunc(old.n, 60)}"`, f: old.c, t: val };
+      return null;
+    }
+    if (col === 'users') return del && old ? { a: 'delete', w: 'team', d: `removed ${old.n} from the team` } : null;
+    if (col === 'allow') return del ? { a: 'delete', w: 'team', d: `removed Discord ID ${id} from the allowed list` } : { a: 'create', w: 'team', d: `allowed Discord ID ${id}${val && val.n ? ' (' + val.n + ')' : ''} to join` };
+    if (col !== 'cards') return null;
+    const b = { w: 'card', c: id, ct: old ? old.t : val && val.t };
+    if (!rest.length) {
+      if (del) return old ? { ...b, a: 'delete', d: 'deleted the card' } : null;
+      return old ? null : { ...b, a: 'create', d: `created the card in "${trunc(listName(val && val.list), 60)}"` };
+    }
+    if (!old) return null;
+    const k = rest[0], item = n => old[n] && old[n][rest[1]];
+    switch (k) {
+      case 't': return { ...b, a: 'edit', d: 'renamed the card', f: old.t, t: val };
+      case 'desc': return { ...b, a: 'edit', d: val ? (old.desc ? 'edited the description' : 'added a description') : 'removed the description' };
+      case 'list': return { ...b, a: 'move', d: 'moved the card', f: listName(old.list), t: listName(val) };
+      case 'due': return { ...b, a: 'edit', d: val ? 'set the due date' : 'removed the due date', f: old.due, t: val };
+      case 'priv': return { ...b, a: 'edit', d: val ? 'made the card team only' : 'made the card public' };
+      case 'as': return rest.length === 2 ? { ...b, a: 'edit', d: del || !val ? `unassigned ${userName(rest[1])}` : `assigned ${userName(rest[1])}`, s: rest[1] } : null;
+      case 'tags': return rest.length === 2 ? { ...b, a: 'edit', d: del || !val ? `removed the tag "${trunc(tagName(rest[1]), 60)}"` : `added the tag "${trunc(tagName(rest[1]), 60)}"`, s: rest[1] } : null;
+      case 'cl':
+        if (rest.length === 2) {
+          const it = item('cl');
+          if (del) return it ? { ...b, w: 'checklist', a: 'delete', d: 'removed a checklist item', f: it.t } : null;
+          return it ? null : { ...b, w: 'checklist', a: 'create', d: 'added a checklist item', t: val && val.t };
+        }
+        if (rest.length === 3 && item('cl')) {
+          if (rest[2] === 'd') return { ...b, w: 'checklist', a: 'edit', d: val ? 'checked off an item' : 'unchecked an item', t: item('cl').t, s: rest[1] };
+          if (rest[2] === 't') return { ...b, w: 'checklist', a: 'edit', d: 'edited a checklist item', f: item('cl').t, t: val, s: rest[1] };
+        }
+        return null;
+      case 'cm':
+        if (rest.length === 2) {
+          const it = item('cm');
+          if (del) return it ? { ...b, w: 'comment', a: 'delete', d: 'deleted a comment', f: it.t } : null;
+          return it ? null : { ...b, w: 'comment', a: 'create', d: 'commented', t: val && val.t };
+        }
+        if (rest.length === 3 && rest[2] === 't' && item('cm')) return { ...b, w: 'comment', a: 'edit', d: 'edited a comment', f: item('cm').t, t: val, s: rest[1] };
+        return null;
+      case 'img': return rest.length === 2 ? { ...b, w: 'image', a: del ? 'delete' : 'create', d: del ? 'removed an image' : 'added an image' } : null;
+      default: return null;
+    }
   }
   async mutate(path, del, val, uid, admin) {
     const seg = path.split('/');
@@ -299,6 +416,7 @@ export class Board {
         else if (rest[0] === 'img' && old && old.img && old.img[rest[1]]) await this.state.storage.delete('img/' + rest[1]);
       }
     }
+    const ev = this.describe(seg, rest, del, val);
     const writes = {};
     if (!rest.length) {
       if (del) { this.docs.delete(key); await this.state.storage.delete(key); }
@@ -313,6 +431,7 @@ export class Board {
     }
     this.v++; writes.__v = this.v;
     await this.state.storage.put(writes);
+    if (ev) await this.addLog(uid, ev);
     return Response.json({ v: this.v });
   }
 }

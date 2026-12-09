@@ -57,6 +57,7 @@ const Store = {
 /* ───────── state ───────── */
 let S = {};              // board state
 let ME = null, ADMIN = false;   // my Discord id / admin flag (from the server)
+let logOpen = false, logTimer = null, logF = { u: '', a: '', w: '', r: '', q: '' }, logS = { items: [], more: false, actors: [], total: 0, paged: false, loaded: false };
 let teamOpen = false, descEdit = false, pending = 0, seq = 0, lastRaw = '', drag = null, reopen = null, openCardId = null, pollTimer = null;
 const filters = { q: '', who: '', tag: '' };
 
@@ -424,11 +425,11 @@ function openPicker(anchor, startHex, onLive, onCommit) {
 
 /* ───────── modal helpers ───────── */
 function showModal(inner, cls = '') {
-  closePicker(); teamOpen = false;
+  closePicker(); teamOpen = false; stopLogs();
   const m = $('#modal'); m.hidden = false;
   m.innerHTML = `<div class="mbg"><div class="mbox ${cls}">${inner}</div></div>`;
 }
-function closeModal() { closePicker(); teamOpen = false; const m = $('#modal'); m.hidden = true; m.innerHTML = ''; openCardId = null; render(); }
+function closeModal() { closePicker(); teamOpen = false; stopLogs(); const m = $('#modal'); m.hidden = true; m.innerHTML = ''; openCardId = null; render(); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.classList.contains('mbg')) closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
 
@@ -600,6 +601,81 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') { e.stopPropagation(); closeLightbox(); }
 }, true);
 
+/* ───────── activity log (team members only; recorded by the Worker) ───────── */
+function stopLogs() { logOpen = false; clearInterval(logTimer); logTimer = null; }
+function logParams(before) {
+  const p = new URLSearchParams({ limit: '100' });
+  if (before) p.set('before', before);
+  for (const k of ['u', 'a', 'w', 'q']) if (logF[k]) p.set(k, logF[k]);
+  const d = new Date(), midnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const from = { h: Date.now() - 3600e3, d: midnight, w: Date.now() - 7 * 864e5, m: Date.now() - 30 * 864e5 }[logF.r];
+  if (from) p.set('from', from);
+  return p;
+}
+async function loadLogs(more) {
+  if (!ME) return;
+  const before = more && logS.items.length ? logS.items[logS.items.length - 1].i : 0;
+  try {
+    const r = await fetch(API + '/api/log?' + logParams(before), { headers: { Authorization: 'Bearer ' + TOKEN } });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (!logOpen) return;
+    logS.items = more ? logS.items.concat(d.items) : d.items; logS.more = d.more; logS.total = d.total; logS.actors = d.actors; logS.paged = !!more; logS.loaded = true;
+    paintLogs();
+  } catch (e) { console.error(e); if ($('#logList')) $('#logList').innerHTML = '<p class="hint">Could not load the log. Try again.</p>'; }
+}
+const LOG_AREAS = [['card', 'Cards'], ['checklist', 'Checklists'], ['comment', 'Comments'], ['image', 'Images'], ['list', 'Lists'], ['tag', 'Tags'], ['team', 'Team']];
+function paintLogs() {
+  const who = $('#lfU'); if (who) { const cur = logF.u; who.innerHTML = '<option value="">Everyone</option>' + logS.actors.sort((a, b) => a.n.localeCompare(b.n)).map(x => `<option value="${esc(x.id)}">${esc(x.n)}</option>`).join(''); who.value = [...who.options].some(o => o.value === cur) ? cur : ''; }
+  const box = $('#logList'); if (!box) return;
+  const day = ts => { const d = new Date(ts), t = new Date(), y = new Date(Date.now() - 864e5); return d.toDateString() === t.toDateString() ? 'Today' : d.toDateString() === y.toDateString() ? 'Yesterday' : d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: d.getFullYear() === t.getFullYear() ? undefined : 'numeric' }); };
+  let last = '', html = '';
+  for (const e of logS.items) {
+    const g = day(e.at); if (g !== last) { html += `<div class="lday">${esc(g)}</div>`; last = g; }
+    const live = e.c && S.cards && S.cards[e.c];
+    const card = e.ct ? ` <span class="lsep">·</span> <a class="${live ? 'lcard' : 'lcard gone'}" ${live ? `data-lc="${esc(e.c)}"` : 'title="This card no longer exists"'}>${esc(e.ct)}</a>` : '';
+    const detail = e.f && e.t ? `<div class="ldet"><span class="lf">${esc(e.f)}</span><span class="la">→</span><span class="lt">${esc(e.t)}</span></div>`
+      : e.t ? `<div class="ldet"><span class="lq">${esc(e.t)}</span></div>` : e.f ? `<div class="ldet"><span class="lq lold">${esc(e.f)}</span></div>` : '';
+    const when = new Date(e.at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    html += `<div class="le"><span class="ldot ${esc(e.a)}" title="${esc(e.a)}"></span>${member(e.u) ? avatar(e.u, 'sm') : '<span class="av sm"></span>'}<div class="lb"><div><b>${esc(e.un)}</b> ${esc(e.d)}${card}${e.n > 1 ? ` <span class="hint">(×${e.n})</span>` : ''}</div>${detail}</div><time title="${esc(new Date(e.at).toLocaleString())}">${when}</time></div>`;
+  }
+  if (!logS.items.length) html = `<p class="hint" style="padding:18px 4px">${logS.loaded ? 'No activity matches these filters.' : 'Loading…'}</p>`;
+  if (logS.more) html += '<button class="btn sm" data-lm="more" style="margin:10px auto;display:block">Load more</button>';
+  const top = box.scrollTop; box.innerHTML = html; box.scrollTop = top;
+  const c = $('#logCount'); if (c) c.textContent = logS.loaded ? `${logS.items.length}${logS.more ? '+' : ''} shown · ${logS.total} kept` : '';
+}
+function logsDialog() {
+  if (!ME) return;
+  logS = { items: [], more: false, actors: [], total: 0, paged: false, loaded: false };
+  const sel = (id, label, opts, val) => `<label class="lfl"><span>${label}</span><select id="${id}" data-lf="${id.slice(2).toLowerCase()}">${opts.map(([v, t]) => `<option value="${v}" ${v === val ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`;
+  showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Activity log</h3><span class="hint" id="logCount"></span><button class="iconbtn" data-m="close">${icon('x', 18)}</button></div>
+    <div class="lfilters">
+      <label class="lfl"><span>Person</span><select id="lfU" data-lf="u"><option value="">Everyone</option></select></label>
+      ${sel('lfA', 'Action', [['', 'All actions'], ['create', 'Created'], ['edit', 'Edited'], ['move', 'Moved'], ['delete', 'Deleted']], logF.a)}
+      ${sel('lfW', 'Area', [['', 'Everything'], ...LOG_AREAS], logF.w)}
+      ${sel('lfR', 'When', [['', 'All time'], ['h', 'Last hour'], ['d', 'Today'], ['w', 'Last 7 days'], ['m', 'Last 30 days']], logF.r)}
+      <label class="lfl lfq"><span>Search</span><input id="lfQ" data-lf="q" placeholder="Name, card, text…" value="${esc(logF.q)}"></label>
+    </div>
+    <div id="logList" class="loglist"><p class="hint" style="padding:18px 4px">Loading…</p></div>`, 'wide');
+  logOpen = true; clearInterval(logTimer);
+  logTimer = setInterval(() => { if (logOpen && !logS.paged && document.activeElement !== $('#lfQ')) loadLogs(false); }, 8000);
+  loadLogs(false);
+}
+let logQT = null;
+$('#modal').addEventListener('change', e => {
+  const k = e.target.dataset && e.target.dataset.lf; if (!k || k === 'q' || !logOpen) return;
+  logF[k] = e.target.value; loadLogs(false);
+});
+$('#modal').addEventListener('input', e => {
+  if (!logOpen || !e.target.dataset || e.target.dataset.lf !== 'q') return;
+  logF.q = e.target.value; clearTimeout(logQT); logQT = setTimeout(() => loadLogs(false), 250);
+});
+$('#modal').addEventListener('click', e => {
+  if (!logOpen) return;
+  if (e.target.dataset && e.target.dataset.lm === 'more') return loadLogs(true);
+  const a = e.target.closest('[data-lc]'); if (a) { const id = a.dataset.lc; closeModal(); if (S.cards && S.cards[id]) openCard(id); }
+});
+
 /* ───────── team / tags / identity dialogs ───────── */
 function teamDialog(focusId) {
   const us = Object.entries(S.users || {}).sort((a, b) => (a[1].joined || 0) - (b[1].joined || 0));
@@ -703,6 +779,7 @@ $('.top').addEventListener('click', e => {
   const a = e.target.closest('[data-act]'); if (!a) return;
   const act = a.dataset.act;
   if (act === 'team') teamDialog();
+  if (act === 'logs') logsDialog();
   if (act === 'tags') tagsDialog();
   if (act === 'lock') { delCookie('umb_session'); location.reload(); }
 });

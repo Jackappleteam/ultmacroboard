@@ -239,3 +239,32 @@ img.av{object-fit:cover;background:#475569}
 #lightbox img{max-width:100%;max-height:100%;object-fit:contain;border-radius:8px;box-shadow:0 20px 80px #000}
 #lightbox .lbx{position:absolute;top:14px;right:14px;color:#fff;background:#0008;border-radius:50%;width:40px;height:40px}
 #lightbox .lbn{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);color:#ddd;font-size:13px;background:#0008;padding:3px 10px;border-radius:99px}
+
+/* activity log */
+.mbox.wide{max-width:760px}
+.ro [data-act=logs]{display:none}
+.lfilters{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin:2px 0 10px}
+.lfl{display:flex;flex-direction:column;gap:3px;min-width:0}
+.lfl>span{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.lfl select,.lfl input{width:100%;min-width:0}
+.lfq{grid-column:1/-1}
+.loglist{max-height:min(58vh,520px);overflow:auto;border-top:1px solid var(--line);margin:0 -4px;padding:0 4px}
+.lday{position:sticky;top:0;z-index:1;background:var(--list);padding:10px 2px 4px;font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.le{display:flex;align-items:flex-start;gap:8px;padding:7px 2px;border-bottom:1px solid #ffffff0a}
+.le .av.sm{margin-top:1px}
+.lb{flex:1;min-width:0;font-size:13px;line-height:1.4;word-break:break-word}
+.lb b{font-weight:600}
+.le time{flex:none;font-size:11px;color:var(--muted);padding-top:2px;white-space:nowrap}
+.ldot{flex:none;width:7px;height:7px;border-radius:50%;margin-top:7px;background:#6b7280}
+.ldot.create{background:#22c55e}.ldot.edit{background:#60a5fa}.ldot.move{background:#a78bfa}.ldot.delete{background:#ef4444}
+.lcard{color:#c4b5fd;cursor:pointer;text-decoration:none;font-weight:500}.lcard:hover{text-decoration:underline}
+.lcard.gone{color:var(--muted);cursor:default;text-decoration:line-through}.lcard.gone:hover{text-decoration:line-through}
+.ldet{margin-top:3px;display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px}
+.ldet .lf{color:var(--muted);text-decoration:line-through;text-decoration-color:#ffffff30}
+.ldet .la{color:var(--muted)}
+.ldet .lt{color:var(--text)}
+.ldet .lq{color:var(--muted);border-left:2px solid var(--line);padding-left:8px;white-space:pre-wrap}
+.ldet .lq.lold{text-decoration:line-through;text-decoration-color:#ffffff30}
+@media (max-width:640px){.lfilters{grid-template-columns:1fr 1fr}}
+
+.lsep{color:var(--muted)}
