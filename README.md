@@ -2,9 +2,10 @@
 
 Trello-style board for the Ult Macro devs. Static site on GitHub Pages + Cloudflare Worker backend, Discord login.
 
-- Log in with Discord (name + avatar are used everywhere); login lasts 14 days
-- New accounts enter the team access code once to join; after that Discord login is enough
-- Admins (`ADMIN_DISCORD_IDS` in `worker/wrangler.toml`) skip the code and can remove accounts under Team
+- Anyone can view the board (read-only, no login needed)
+- Team members sign in with Discord (name + avatar are used everywhere) to edit; login lasts 14 days
+- Admins (`ADMIN_DISCORD_IDS` in `worker/wrangler.toml`) add allowed Discord IDs under Team, and can remove accounts.
+  Anyone on the allowed list joins automatically the first time they sign in. Existing members keep their access.
 - Lists, cards, drag and drop, assignees, tags, due dates, checklists, comments, filters
 
 ## One-time Discord setup
@@ -19,11 +20,10 @@ Trello-style board for the Ult Macro devs. Static site on GitHub Pages + Cloudfl
 cd worker
 npx wrangler secret put DISCORD_CLIENT_ID
 npx wrangler secret put DISCORD_CLIENT_SECRET
-npx wrangler secret put ACCESS_CODE
 npx wrangler deploy
 ```
 
-`ACCESS_CODE` is the team join code. Changing it only affects people who haven't joined yet.
+The old `ACCESS_CODE` secret is no longer used; you can delete it with `npx wrangler secret delete ACCESS_CODE`.
 
 ## Site
 

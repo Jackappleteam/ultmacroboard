@@ -35,15 +35,18 @@ let TOKEN = null, ver = 0;
 async function api(method, qs, body) {
   const r = await fetch(API + '/api/board' + qs, {
     method, cache: 'no-store',
-    headers: { Authorization: 'Bearer ' + TOKEN, ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+    headers: { ...(TOKEN ? { Authorization: 'Bearer ' + TOKEN } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined
   });
-  if (r.status === 401) { delCookie('umb_session'); location.reload(); throw new Error('session expired'); }
+  if (r.status === 401) { if (TOKEN) { delCookie('umb_session'); location.reload(); } throw new Error('sign in to edit'); }
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
 const Store = {
-  async load() { const r = await api('GET', '?v=' + ver); ver = r.v; if (r.me) { ME = r.me.id; ADMIN = !!r.me.admin; } return r.same ? null : (r.data || {}); },
+  async load() { const r = await api('GET', '?v=' + ver); ver = r.v;
+    if (r.me) { ME = r.me.id; ADMIN = !!r.me.admin; }
+    else { if (TOKEN) { delCookie('umb_session'); TOKEN = null; } ME = null; ADMIN = false; }   // not (or no longer) a team member: read-only
+    return r.same ? null : (r.data || {}); },
   async put(path, val) {
     await api(val === null ? 'DELETE' : 'PUT', '?path=' + encodeURIComponent(path), val === null ? undefined : val);
     ver = 0; // someone else may have written too – force a full refresh on the next poll
@@ -54,7 +57,7 @@ const Store = {
 /* ───────── state ───────── */
 let S = {};              // board state
 let ME = null, ADMIN = false;   // my Discord id / admin flag (from the server)
-let descEdit = false, pending = 0, seq = 0, lastRaw = '', drag = null, reopen = null, openCardId = null, pollTimer = null;
+let teamOpen = false, descEdit = false, pending = 0, seq = 0, lastRaw = '', drag = null, reopen = null, openCardId = null, pollTimer = null;
 const filters = { q: '', who: '', tag: '' };
 
 const lists = () => Object.entries(S.lists || {}).map(([id, l]) => ({ id, ...l })).sort((a, b) => a.pos - b.pos);
@@ -74,6 +77,7 @@ function sortedTags() {
 }
 
 function W(path, val) {
+  if (!ME) { toast('Sign in with Discord to edit'); return; }
   setDeep(S, path, val);
   seq++; pending++; setSync();
   Store.put(path, val).then(() => { setSyncErr(false); }).catch(e => { console.error(e); setSyncErr(true); toast('Sync failed – check your connection'); })
@@ -83,53 +87,35 @@ function setSync() { $('#syncState').textContent = pending ? 'Saving…' : 'Sync
 function setSyncErr(b) { const s = $('#syncState'); s.classList.toggle('err', b); if (b) s.textContent = 'Offline'; }
 
 let toastT;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 2800); }
+function toast(msg, ms = 2800) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, ms); }
 
-/* ───────── gate / session ───────── */
+/* ───────── session (everyone can view; team members sign in with Discord to edit) ───────── */
 function parseJwtExp(tok) {
   try { return JSON.parse(atob(tok.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))).exp; } catch { return Date.now() + CFG.SESSION_DAYS * DAY; }
 }
-function gateError(m) { const e = $('#gateErr'); e.textContent = m; e.hidden = !m; }
-function startSession(token) {
-  setCookie('umb_session', token, Math.max(0.01, (parseJwtExp(token) - Date.now()) / DAY));
-  return enter(token);
-}
 async function boot() {
-  $('#discordBtn').href = API + '/auth/discord/login?return=' + encodeURIComponent(location.origin + location.pathname);
+  $('#signin').href = API + '/auth/discord/login?return=' + encodeURIComponent(location.origin + location.pathname);
   // returning from Discord: the Worker puts the result in the URL fragment
   const frag = new URLSearchParams(location.hash.slice(1));
   if (location.hash) history.replaceState(null, '', location.pathname + location.search);
-  if (frag.get('session')) return startSession(frag.get('session'));
-  const saved = getCookie('umb_session');
-  if (!frag.get('pending') && saved) return enter(saved);
-  $('#gate').hidden = false;
-  if (frag.get('error')) gateError(frag.get('error'));
-  if (frag.get('pending')) {
-    const pending = frag.get('pending');
-    let who = 'Welcome'; try { who = 'Welcome, ' + JSON.parse(atob(pending.split('.')[0].replace(/-/g, '+').replace(/_/g, '/'))).n; } catch {}
-    $('#joinWho').textContent = who + '!';
-    $('#gateLogin').hidden = true; $('#gateJoin').hidden = false; $('#gateCode').focus();
-    $('#gateJoin').onsubmit = async e => {
-      e.preventDefault(); gateError('');
-      let r;
-      try { r = await fetch(API + '/api/join', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pending, code: $('#gateCode').value }) }); }
-      catch { return gateError("Can't reach the server."); }
-      if (r.status === 401) { gateError('Wrong access code.'); return $('#gateCode').select(); }
-      if (r.status === 410) { gateError('That login expired. Please sign in with Discord again.'); $('#gateJoin').hidden = true; $('#gateLogin').hidden = false; return; }
-      if (!r.ok) return gateError('Server error (' + r.status + ').');
-      startSession((await r.json()).token);
-    };
-  }
+  const fresh = frag.get('session');
+  if (fresh) setCookie('umb_session', fresh, Math.max(0.01, (parseJwtExp(fresh) - Date.now()) / DAY));
+  await enter(fresh || getCookie('umb_session'));
+  if (frag.get('error')) toast(frag.get('error'), 9000);
+}
+// read-only mode for visitors who aren't signed in as a team member
+function applyMode() {
+  document.body.classList.toggle('ro', !ME);
 }
 
 let loaded = false;
 async function enter(token) {
-  TOKEN = token;
+  TOKEN = token || null;
   try { S = (await Store.load()) || {}; loaded = true; setSyncErr(false); }
   catch (e) { console.error(e); S = {}; setSyncErr(true); }
-  $('#gate').hidden = true;
   $('#app').hidden = false;
-  if (loaded && (!S.meta || !S.meta.seeded)) seed();
+  applyMode();
+  if (loaded && ME && (!S.meta || !S.meta.seeded)) seed();
   if (!loaded) setSyncErr(true); else setSync();
   refreshFilters(); render();
   clearInterval(pollTimer);
@@ -153,14 +139,16 @@ async function poll() {
   if (d === null && loaded) return;                 // nothing changed on the server
   if (pending || seq !== mySeq || drag) { ver = 0; return; }
   // don't wipe something the user is typing
-  const typing = document.activeElement && ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName) && document.activeElement.id !== 'fSearch';
+  const ae = document.activeElement;
+  const typing = ae && ['INPUT', 'TEXTAREA'].includes(ae.tagName) && ae.id !== 'fSearch' && !(teamOpen && !ae.value && !$('#allowName').value);   // an empty box in the Team dialog doesn't block live updates
   if (typing) { ver = 0; return; }
   loaded = true;
   S = d || {};
-  if (!S.meta || !S.meta.seeded) seed();
+  if (ME && (!S.meta || !S.meta.seeded)) seed();
   if (ME && !S.users?.[ME]) { delCookie('umb_session'); location.reload(); return; }
-  refreshFilters(); render();
+  applyMode(); refreshFilters(); render();
   if (openCardId) { if (S.cards && S.cards[openCardId]) renderCardModal(); else closeModal(); }
+  else if (teamOpen) teamDialog();
 }
 
 /* ───────── helpers ───────── */
@@ -195,7 +183,7 @@ function matches(c) {
 }
 function refreshFilters() {
   const who = $('#fWho'), tg = $('#fTag');
-  who.innerHTML = '<option value="">Everyone</option><option value="me">Assigned to me</option><option value="none">Unassigned</option>' +
+  who.innerHTML = '<option value="">Everyone</option>' + (ME ? '<option value="me">Assigned to me</option>' : '') + '<option value="none">Unassigned</option>' +
     Object.entries(S.users || {}).map(([id, m]) => `<option value="${id}">${esc(m.n)}</option>`).join('');
   tg.innerHTML = '<option value="">All tags</option>' + sortedTags().map(({ id, t }) => `<option value="${id}">${esc(t.n)}</option>`).join('');
   who.value = [...who.options].some(o => o.value === filters.who) ? filters.who : (filters.who = '');
@@ -216,7 +204,7 @@ function cardHtml(c) {
     nCm ? `<span class="badge">${icon('message-square', 12)} ${nCm}</span>` : ''
   ].join('');
   const avs = keys(c.as).filter(member).map(id => avatar(id)).join('');
-  return `<article class="card" draggable="true" data-card="${c.id}">
+  return `<article class="card" draggable="${ME ? 'true' : 'false'}" data-card="${c.id}">
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <div class="ct">${esc(c.t)}</div>
     ${(badges || avs) ? `<div class="cm">${badges}<span class="avs">${avs}</span></div>` : ''}
@@ -231,7 +219,7 @@ function render() {
   board.innerHTML = ls.map(l => {
     const cs = cardsOf(l.id).filter(matches);
     return `<section class="list" data-list="${l.id}">
-      <div class="lh" draggable="true" data-listdrag="${l.id}">
+      <div class="lh" draggable="${ME ? 'true' : 'false'}" data-listdrag="${l.id}">
         <h3 data-act="rename-list" title="Click to rename">${esc(l.t)}</h3>
         <span class="count">${cs.length}</span>
         <button class="iconbtn" data-act="del-list" title="Delete list">${icon('trash-2', 15)}</button>
@@ -270,6 +258,7 @@ $('#board').addEventListener('click', e => {
   const sec = e.target.closest('.list');
   if (act) {
     const a = act.dataset.act;
+    if (!ME) return;
     if (a === 'add-card') return openComposer(sec);
     if (a === 'rename-list') return renameList(sec, act);
     if (a === 'del-list') return delList(sec.dataset.list);
@@ -308,6 +297,7 @@ function addListForm(btn) {
 /* ───────── drag & drop ───────── */
 const board = $('#board');
 board.addEventListener('dragstart', e => {
+  if (!ME) { e.preventDefault(); return; }
   const card = e.target.closest('[data-card]'), lh = e.target.closest('[data-listdrag]');
   if (card) { drag = { type: 'card', id: card.dataset.card }; card.classList.add('dragging'); }
   else if (lh) { drag = { type: 'list', id: lh.dataset.listdrag }; }
@@ -431,11 +421,11 @@ function openPicker(anchor, startHex, onLive, onCommit) {
 
 /* ───────── modal helpers ───────── */
 function showModal(inner, cls = '') {
-  closePicker();
+  closePicker(); teamOpen = false;
   const m = $('#modal'); m.hidden = false;
   m.innerHTML = `<div class="mbg"><div class="mbox ${cls}">${inner}</div></div>`;
 }
-function closeModal() { closePicker(); const m = $('#modal'); m.hidden = true; m.innerHTML = ''; openCardId = null; render(); }
+function closeModal() { closePicker(); teamOpen = false; const m = $('#modal'); m.hidden = true; m.innerHTML = ''; openCardId = null; render(); }
 $('#modal').addEventListener('mousedown', e => { if (e.target.classList.contains('mbg')) closeModal(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
 
@@ -457,7 +447,7 @@ function renderCardModal(focusSel) {
              <div class="mdhelp"><code># Heading</code> <code>**bold**</code> <code>*italic*</code> <code>~~strike~~</code> <code>\`code\`</code> <code>- list</code> <code>1. list</code> <code>- [ ] task</code> <code>&gt; quote</code> <code>[text](url)</code> <code>---</code> <code>\`\`\`block\`\`\`</code></div>
              <div class="inline" style="margin-top:6px"><button class="btn primary sm" data-m="desc-done">Done</button></div>`
           : (c.desc ? `<div class="md mdbox" data-m="desc-edit" title="Click to edit">${md(c.desc)}</div>`
-                    : `<button class="mdempty" data-m="desc-edit">${icon('pencil', 14)} Add a more detailed description…</button>`)}</div>
+                    : ME ? `<button class="mdempty" data-m="desc-edit">${icon('pencil', 14)} Add a more detailed description…</button>` : '<span class="hint">No description.</span>')}</div>
         <div class="sec"><h4>Checklist ${cl.length ? `(${done}/${cl.length})` : ''}</h4>
           ${cl.length ? `<div class="bar"><i style="width:${Math.round(done / cl.length * 100)}%"></i></div>` : ''}
           ${cl.map(i => `<div class="cl ${i.d ? 'done' : ''}"><input type="checkbox" data-m="cl-toggle" data-k="${i.k}" ${i.d ? 'checked' : ''}><span>${esc(i.t)}</span><button class="iconbtn x" data-m="cl-del" data-k="${i.k}">${icon('x', 14)}</button></div>`).join('')}
@@ -478,6 +468,7 @@ function renderCardModal(focusSel) {
       </div>
     </div>`);
   const mb = $('.mbg'); if (mb) mb.scrollTop = keepScroll;
+  if (!ME) $$('#modal input, #modal textarea, #modal select').forEach(x => x.disabled = true);
   if (focusSel) { const f = $(focusSel); if (f) f.focus(); }
 }
 
@@ -497,7 +488,7 @@ $('#modal').addEventListener('click', e => {
   const b = e.target.closest('[data-m]'); if (!b) return;
   const id = openCardId, m = b.dataset.m, k = b.dataset.k;
   if (m === 'close') return closeModal();
-  if (m === 'desc-edit') { if (e.target.closest('a')) return; descEdit = true; return renderCardModal('#cDesc'); }
+  if (m === 'desc-edit') { if (!ME || e.target.closest('a')) return; descEdit = true; return renderCardModal('#cDesc'); }
   if (m === 'desc-done') { descEdit = false; return renderCardModal(); }
   if (!id || !S.cards || !S.cards[id]) return;
   const c = S.cards[id];
@@ -527,11 +518,19 @@ function addComment() {
 }
 
 /* ───────── team / tags / identity dialogs ───────── */
-function teamDialog() {
+function teamDialog(focusId) {
   const us = Object.entries(S.users || {}).sort((a, b) => (a[1].joined || 0) - (b[1].joined || 0));
+  const waiting = Object.entries(S.allow || {}).filter(([id]) => !S.users || !S.users[id]).sort((a, b) => (a[1].ts || 0) - (b[1].ts || 0));
   showModal(`<div class="mhead"><h3 style="margin:0;flex:1">Team</h3><button class="iconbtn" data-m="close">${icon('x', 18)}</button></div>
     ${us.map(([id, m]) => `<div class="rowline">${avatar(id, true)}<span style="flex:1">${esc(m.n)}${id === ME ? ' <span class="hint">(you)</span>' : ''}</span>${ADMIN && id !== ME ? `<button class="btn danger sm" data-t="u-del" data-k="${id}">Remove</button>` : ''}</div>`).join('') || '<p class="hint">No accounts yet.</p>'}
-    <p class="hint" style="margin-top:12px">Everyone who signs in with Discord and the team code shows up here and can be assigned to cards.${ADMIN ? ' As an admin you can remove accounts.' : ''}</p>`, 'narrow');
+    ${ADMIN ? `<h4 class="subh">Allowed Discord IDs</h4>
+      ${waiting.map(([id, a]) => `<div class="rowline"><span class="av big idic">${icon('users', 14)}</span><span style="flex:1;min-width:0"><span class="idtxt">${id}</span>${a.n ? ` <span class="hint">${esc(a.n)}</span>` : ''}<br><span class="hint">Waiting for their first sign-in</span></span><button class="btn danger sm" data-t="a-del" data-k="${id}">Remove</button></div>`).join('') || '<p class="hint" style="margin:4px 0 8px">No one is waiting to join.</p>'}
+      <div class="inline" style="margin-top:8px"><input id="allowId" placeholder="Discord user ID" inputmode="numeric" maxlength="25" spellcheck="false"><input id="allowName" placeholder="Name (optional)" maxlength="64" style="max-width:130px"><button class="btn primary sm" data-t="a-add">Add</button></div>
+      <p class="hint" style="margin-top:8px">Turn on Developer Mode in Discord (Settings → Advanced), then right-click a user and choose Copy User ID. Once they sign in with Discord they join the team automatically.</p>`
+    : ''}
+    <p class="hint" style="margin-top:12px">${ME ? 'Team members can edit the board and be assigned to cards.' : 'Anyone can view this board. Team members sign in with Discord to edit.'}${ADMIN ? ' As an admin you can remove accounts and allow new Discord IDs.' : ''}</p>`, 'narrow');
+  teamOpen = true;
+  if (focusId) { const f = $('#' + focusId); if (f) f.focus(); }
 }
 function tagsDialog() {
   const ts = sortedTags().map(x => [x.id, x.t]);
@@ -548,10 +547,17 @@ $('#modal').addEventListener('click', e => {
   }
   if (t === 't-newcolor') return openPicker(b, b.dataset.color, c => { b.style.background = c; b.dataset.color = c; }, () => {});
   if (t === 'u-del') {
-    if (!confirm(`Remove ${S.users[k].n}? They will be signed out and need the team code to join again.`)) return;
+    if (!confirm(`Remove ${S.users[k].n}? They will be signed out and lose edit access until an admin adds their Discord ID again.`)) return;
     Object.entries(S.cards || {}).forEach(([cid, c]) => { if (c.as && c.as[k]) W(`cards/${cid}/as/${k}`, null); });
-    W('users/' + k, null); refreshFilters(); return teamDialog();
+    W('users/' + k, null); if (S.allow) delete S.allow[k]; refreshFilters(); return teamDialog();
   }
+  if (t === 'a-add') {
+    const id = $('#allowId').value.trim(), n = $('#allowName').value.trim();
+    if (!/^\d{15,25}$/.test(id)) { toast('Enter a Discord user ID (17–19 digits)'); return $('#allowId').focus(); }
+    if (S.users && S.users[id]) { toast('That person is already on the team'); return; }
+    W('allow/' + id, { n, ts: Date.now(), by: ME }); return teamDialog('allowId');
+  }
+  if (t === 'a-del') { W('allow/' + k, null); return teamDialog(); }
   if (t === 't-add') { const n = $('#newTag').value.trim(); if (!n) return; W('tags/t_' + uid(), { n, c: safeColor($('#newTagColor').dataset.color), pos: Math.max(0, ...sortedTags().map(x => x.p)) + 1000 }); refreshFilters(); return tagsDialog(); }
   if (t === 't-del') {
     if (!confirm(`Delete tag "${S.tags[k].n}"? It will be removed from all cards.`)) return;
@@ -571,6 +577,7 @@ $('#modal').addEventListener('change', e => {
 $('#modal').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   if (e.target.id === 'newTag') $('[data-t=t-add]').click();
+  if (e.target.id === 'allowId' || e.target.id === 'allowName') $('[data-t=a-add]').click();
 });
 
 

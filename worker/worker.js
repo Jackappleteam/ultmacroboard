@@ -2,13 +2,16 @@
 //
 // Secrets (wrangler secret put <NAME>):
 //   DISCORD_CLIENT_ID, DISCORD_CLIENT_SECRET   – from the Discord developer portal
-//   ACCESS_CODE                                 – team join code, asked once when a NEW account first logs in
 // Vars (wrangler.toml):
-//   ADMIN_DISCORD_IDS                           – comma separated Discord IDs; admins skip the join code and can remove accounts
+//   ADMIN_DISCORD_IDS                           – comma separated Discord IDs; admins can always sign in, manage the allowed-ID list and remove accounts
+//
+// Everyone can VIEW the board (read-only, no login). Only team members can edit: existing members, admins,
+// and anyone whose Discord ID an admin added to the allowed list (Team dialog) once they sign in with Discord.
 
 const SITES = ['https://jackappleteam.github.io/ultmacroboard/', 'http://localhost:8000/'];
 const ORIGINS = ['https://jackappleteam.github.io', 'http://localhost:8000', 'http://127.0.0.1:8000'];
-const COLLECTIONS = ['lists', 'cards', 'tags', 'users', 'meta'];
+const COLLECTIONS = ['lists', 'cards', 'tags', 'users', 'allow', 'meta'];
+const ID_RE = /^[0-9]{15,25}$/;
 const SESSION_MS = 14 * 864e5;
 const MAX_BODY = 64 * 1024;
 const BAD_SEG = new Set(['__proto__', 'constructor', 'prototype']);
@@ -66,6 +69,10 @@ async function getUser(env, id) {
 async function saveUser(env, p) {
   await boardStub(env).fetch('https://do/user/' + p.id, { method: 'PUT', body: JSON.stringify({ n: p.n, av: p.av }) });
 }
+async function isAllowed(env, id) {
+  const r = await boardStub(env).fetch('https://do/allow/' + id);
+  return r.ok;
+}
 const newSession = async (env, id) => {
   const exp = Date.now() + SESSION_MS;
   return { token: await sign(env, { t: 'session', uid: id, exp }), exp };
@@ -112,36 +119,25 @@ export default {
         if (!mr.ok) return back('error=' + encodeURIComponent('Could not read your Discord profile.'));
         const me = await mr.json();
         const profile = { id: String(me.id), n: String(me.global_name || me.username || 'User').slice(0, 64), av: avatarUrl(me) };
-        if ((await getUser(env, profile.id)) || isAdmin(env, profile.id)) {
+        if ((await getUser(env, profile.id)) || isAdmin(env, profile.id) || await isAllowed(env, profile.id)) {
           await saveUser(env, profile);
           return back('session=' + (await newSession(env, profile.id)).token);
         }
-        return back('pending=' + await sign(env, { t: 'pending', ...profile, exp: Date.now() + 10 * 60e3 }));
+        return back('error=' + encodeURIComponent("This Discord account isn't on the team list yet. Ask an admin to add your Discord ID. You can still view the board."));
       } catch (e) {
         return back('error=' + encodeURIComponent('Login failed, please try again.'));
       }
     }
 
-    // 3) new accounts enter the team code once
-    if (url.pathname === '/api/join' && req.method === 'POST') {
-      if (!env.ACCESS_CODE) return json(req, { error: 'ACCESS_CODE secret is not set on the Worker' }, 500);
-      let body; try { body = await req.json(); } catch { return json(req, { error: 'bad request' }, 400); }
-      const p = await read(env, body.pending, 'pending');
-      if (!p) return json(req, { error: 'expired' }, 410);
-      const ok = safeEq(await hmac('cmp', String(body.code || '').trim().slice(0, 200)), await hmac('cmp', env.ACCESS_CODE));
-      if (!ok) { await new Promise(r => setTimeout(r, 500)); return json(req, { error: 'wrong code' }, 401); }
-      await saveUser(env, p);
-      return json(req, await newSession(env, p.id));
-    }
-
-    // 4) the board
+    // 3) the board: anyone can read, only signed-in team members can write
     if (url.pathname === '/api/board') {
-      const s = await read(env, (req.headers.get('Authorization') || '').replace(/^Bearer /, ''), 'session');
-      if (!s) return json(req, { error: 'unauthorized' }, 401);
+      const tok = (req.headers.get('Authorization') || '').replace(/^Bearer /, '');
+      const s = tok ? await read(env, tok, 'session') : null;
+      if (!s && req.method !== 'GET') return json(req, { error: 'unauthorized' }, 401);
       const res = await boardStub(env).fetch('https://do/board' + url.search, {
         method: req.method,
         body: ['GET', 'DELETE'].includes(req.method) ? undefined : await req.text(),
-        headers: { 'X-Uid': s.uid, 'X-Admin': isAdmin(env, s.uid) ? '1' : '0' }
+        headers: { 'X-Uid': s ? s.uid : '', 'X-Admin': s && isAdmin(env, s.uid) ? '1' : '0' }
       });
       return new Response(res.body, { status: res.status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...corsHeaders(req) } });
     }
@@ -182,16 +178,23 @@ export class Board {
         await this.state.storage.put({ [key]: rec, __v: this.v });
         return Response.json(rec);
       }
-      // board API (Worker already verified the session)
+      if (url.pathname.startsWith('/allow/')) {
+        const id = url.pathname.slice(7); if (!SEG_RE.test(id)) return new Response('bad', { status: 400 });
+        return this.docs.has('allow/' + id) ? new Response('ok') : new Response('none', { status: 404 });
+      }
+      // board API (Worker already verified the session). Reading is public; writing needs a team member.
       const uid = request.headers.get('X-Uid');
-      if (!uid || !this.docs.has('users/' + uid)) return Response.json({ error: 'unauthorized' }, { status: 401 });
-      const admin = request.headers.get('X-Admin') === '1';
+      const member = !!uid && this.docs.has('users/' + uid);
+      const admin = member && request.headers.get('X-Admin') === '1';
       const path = url.searchParams.get('path');
       if (request.method === 'GET') {
-        const me = { id: uid, admin };
+        const me = member ? { id: uid, admin } : null;
         if (Number(url.searchParams.get('v')) === this.v) return Response.json({ v: this.v, same: true, me });
-        return Response.json({ v: this.v, data: this.snapshot(), me });
+        let data = this.snapshot();
+        if (!admin) { const { allow, ...pub } = data; data = pub; }   // the allowed-ID list is only for admins
+        return Response.json({ v: this.v, data, me });
       }
+      if (!member) return Response.json({ error: 'unauthorized' }, { status: 401 });
       const text = request.method === 'DELETE' ? '' : await request.text();
       if (text.length > MAX_BODY) return Response.json({ error: 'too large' }, { status: 413 });
       if (!path) return Response.json({ error: 'path required' }, { status: 400 });
@@ -203,6 +206,12 @@ export class Board {
     if (!COLLECTIONS.includes(seg[0]) || seg.length > 8 || seg.slice(1).some(s => !SEG_RE.test(s) || BAD_SEG.has(s))) throw new Error('bad path');
     if (seg[0] === 'users') {                      // accounts are server-managed; admins may remove someone else
       if (!(admin && del && seg.length === 2 && seg[1] !== uid)) return Response.json({ error: 'forbidden' }, { status: 403 });
+      const ak = 'allow/' + seg[1];                // removing someone also takes them off the allowed list
+      if (this.docs.has(ak)) { this.docs.delete(ak); await this.state.storage.delete(ak); }
+    }
+    if (seg[0] === 'allow') {                      // admins manage which Discord IDs may join
+      if (!admin || seg.length !== 2 || !ID_RE.test(seg[1])) return Response.json({ error: 'forbidden' }, { status: 403 });
+      if (!del) val = { n: String((val && val.n) || '').slice(0, 64), ts: Date.now(), by: uid };
     }
     const isMeta = seg[0] === 'meta';
     if (!isMeta && seg.length < 2) throw new Error('bad path');

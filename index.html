@@ -26,26 +26,6 @@
 </head>
 <body>
 
-<!-- Login gate -->
-<div id="gate" hidden>
-  <div class="gate-box">
-    <img class="logo" src="logo.svg" alt="">
-    <h1>Ult Macro Board</h1>
-    <div id="gateLogin">
-      <p>Sign in with Discord to continue.</p>
-      <a id="discordBtn" class="btn discord" href="#"><i data-ic="log-in"></i> Continue with Discord</a>
-      <small>You'll stay signed in on this browser for 14 days.</small>
-    </div>
-    <form id="gateJoin" autocomplete="off" hidden>
-      <p id="joinWho">Welcome!</p>
-      <p class="hint">New here? Enter the team access code once to join.</p>
-      <input id="gateCode" type="password" placeholder="Team access code" required>
-      <button type="submit" class="btn primary">Join the board</button>
-    </form>
-    <div id="gateErr" class="err" hidden></div>
-  </div>
-</div>
-
 <!-- App -->
 <div id="app" hidden>
   <header class="top">
@@ -57,6 +37,7 @@
     <span id="syncState" class="sync" title="Sync status"></span>
     <button class="btn ghost" data-act="team"><i data-ic="users"></i> Team</button>
     <button class="btn ghost" data-act="tags"><i data-ic="tag"></i> Tags</button>
+    <a id="signin" class="btn discord" href="#"><i data-ic="log-in"></i> Sign in with Discord</a>
     <span id="meBtn" class="me"></span>
     <button class="btn ghost" data-act="lock" title="Log out on this browser"><i data-ic="log-out"></i> Log out</button>
   </header>

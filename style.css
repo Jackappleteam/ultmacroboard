@@ -203,3 +203,18 @@ img.av{object-fit:cover;background:#475569}
 .cby img.av,.av.sm{width:16px;height:16px;margin:0;border:0;border-radius:50%;flex:none}
 .cby.big{font-size:12.5px;margin:-6px 0 14px 8px;gap:6px}
 .cby.big b{color:var(--text);font-weight:600}
+
+/* read-only (not signed in as a team member) */
+#signin{display:none;width:auto;padding:6px 12px;font-size:13px}
+.ro #signin{display:inline-flex}
+.ro .addcard,.ro .addlist,.ro [data-act=del-list],.ro [data-act=tags],.ro [data-act=lock]{display:none}
+.ro [data-act=rename-list]{cursor:default}
+.ro .mbox .x,.ro .mbox .mdempty,.ro .mbox [data-m=del-card],.ro .mbox [data-m=cl-add],.ro .mbox [data-m=cm-add],.ro .mbox #clNew,.ro .mbox #cmNew{display:none}
+.ro .mbox .inline:has(#clNew),.ro .mbox .inline:has(#cmNew){display:none}
+.ro .mbox .tog{pointer-events:none}
+.ro .mbox .mdbox{cursor:default}
+.ro .card{cursor:pointer}
+.subh{margin:18px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.idtxt{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.av.idic{display:inline-flex;align-items:center;justify-content:center;color:var(--muted);background:#1a1a1a}
+#allowId{flex:1;min-width:0;font-family:ui-monospace,Consolas,monospace}
