@@ -199,19 +199,15 @@ function cardHtml(c) {
   const cl = Object.values(c.cl || {}); const done = cl.filter(i => i.d).length;
   const di = dueInfo(c.due, cl.length && done === cl.length);
   const nCm = keys(c.cm).length;
-  const ims = imagesOf(c);
   const badges = [
-    ims.length ? `<span class="badge" title="${ims.length} image${ims.length > 1 ? 's' : ''}">${icon('image', 12)} ${ims.length}</span>` : '',
     c.priv ? `<span class="badge priv" title="Hidden from the public (team only)">${icon('eye-off', 12)}</span>` : '',
     di ? `<span class="badge ${di.cls}">${icon('clock', 12)} ${di.label}</span>` : '',
     c.desc ? `<span class="badge" title="Has description">${icon('align-left', 12)}</span>` : '',
     cl.length ? `<span class="badge ${done === cl.length ? 'done' : ''}">${icon('square-check-big', 12)} ${done}/${cl.length}</span>` : '',
     nCm ? `<span class="badge">${icon('message-square', 12)} ${nCm}</span>` : ''
   ].join('');
-  const cover = ims.length ? `<img class="cover" src="${esc(imgUrl(ims[0].k))}" alt="" loading="lazy" draggable="false">` : '';
   const avs = keys(c.as).filter(member).map(id => avatar(id)).join('');
   return `<article class="card" draggable="${ME ? 'true' : 'false'}" data-card="${c.id}">
-    ${cover}
     ${chips ? `<div class="chips">${chips}</div>` : ''}
     <div class="ct">${esc(c.t)}</div>
     ${(badges || avs) ? `<div class="cm">${badges}<span class="avs">${avs}</span></div>` : ''}
