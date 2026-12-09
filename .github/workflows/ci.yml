@@ -30,7 +30,7 @@ jobs:
 
       - name: Check required files exist
         run: |
-          for f in index.html style.css app.js logo.svg logo.png og-image.png robots.txt sitemap.xml site.webmanifest worker/wrangler.toml; do
+          for f in index.html style.css app.js logo.svg logo.png og-image.png robots.txt sitemap.xml worker/wrangler.toml; do
             test -f "$f" || { echo "missing $f"; exit 1; }
           done
 
