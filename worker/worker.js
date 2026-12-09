@@ -317,7 +317,7 @@ export class Board {
     }
   }
   // turn a write into a readable log event (null = not worth logging, e.g. reordering)
-  describe(seg, rest, del, val) {
+  describe(seg, rest, del, val, uid) {
     const col = seg[0], id = seg[1], old = this.docs.get(col + '/' + id);
     const meta = this.docs.get('meta');
     if (!(meta && meta.seeded)) return null;            // the one-time starter lists and tags aren't activity
@@ -327,6 +327,11 @@ export class Board {
     if (col === 'lists') {
       if (!rest.length) return del ? { a: 'delete', w: 'list', d: `deleted the list "${trunc(old && old.t, 60)}"` } : (old ? null : { a: 'create', w: 'list', d: `created the list "${trunc(val && val.t, 60)}"` });
       if (rest[0] === 't' && old) return { a: 'edit', w: 'list', d: 'renamed a list', f: old.t, t: val };
+      if (rest[0] === 'pos' && old && typeof val === 'number' && typeof old.pos === 'number') {
+        let o = 0, n = 0;
+        for (const [k, l] of this.docs) if (k.startsWith('lists/') && k !== 'lists/' + id) { if (l.pos < old.pos) o++; if (l.pos < val) n++; }
+        return o === n ? null : { a: 'move', w: 'list', d: `moved the list "${trunc(old.t, 60)}" ${n > o ? 'right' : 'left'}`, f: `position ${o + 1}`, t: `position ${n + 1}` };
+      }
       return null;
     }
     if (col === 'tags') {
@@ -349,6 +354,14 @@ export class Board {
       case 't': return { ...b, a: 'edit', d: 'renamed the card', f: old.t, t: val };
       case 'desc': return { ...b, a: 'edit', d: val ? (old.desc ? 'edited the description' : 'added a description') : 'removed the description' };
       case 'list': return { ...b, a: 'move', d: 'moved the card', f: listName(old.list), t: listName(val) };
+      case 'pos': {                                    // reordered inside a list (a move to another list already logged itself)
+        if (typeof val !== 'number' || typeof old.pos !== 'number') return null;
+        const now = Date.now();
+        if (this.log.slice(-12).some(e => e.c === id && e.u === uid && e.d === 'moved the card' && now - e.at < 5000)) return null;
+        let o = 0, n = 0;
+        for (const [k, c] of this.docs) if (k.startsWith('cards/') && k !== 'cards/' + id && c.list === old.list) { if (c.pos < old.pos) o++; if (c.pos < val) n++; }
+        return o === n ? null : { ...b, a: 'move', d: `moved the card ${n > o ? 'down' : 'up'} in "${trunc(listName(old.list), 60)}"`, f: `position ${o + 1}`, t: `position ${n + 1}` };
+      }
       case 'due': return { ...b, a: 'edit', d: val ? 'set the due date' : 'removed the due date', f: old.due, t: val };
       case 'priv': return { ...b, a: 'edit', d: val ? 'made the card team only' : 'made the card public' };
       case 'as': return rest.length === 2 ? { ...b, a: 'edit', d: del || !val ? `unassigned ${userName(rest[1])}` : `assigned ${userName(rest[1])}`, s: rest[1] } : null;
@@ -416,7 +429,7 @@ export class Board {
         else if (rest[0] === 'img' && old && old.img && old.img[rest[1]]) await this.state.storage.delete('img/' + rest[1]);
       }
     }
-    const ev = this.describe(seg, rest, del, val);
+    const ev = this.describe(seg, rest, del, val, uid);
     const writes = {};
     if (!rest.length) {
       if (del) { this.docs.delete(key); await this.state.storage.delete(key); }
