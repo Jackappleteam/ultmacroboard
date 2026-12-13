@@ -21,7 +21,7 @@ jobs:
 
       - name: Syntax check scripts
         run: |
-          for f in app.js markdown.js icons.js config.js worker/worker.js scripts/check-embed.js; do
+          for f in app.js markdown.js icons.js config.js site-notice.js worker/worker.js scripts/check-embed.js; do
             node --check "$f"
           done
 
